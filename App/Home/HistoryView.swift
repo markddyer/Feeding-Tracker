@@ -65,6 +65,13 @@ struct HistoryView: View {
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
+        .toolbar {
+            // The whole log as a spreadsheet (`17-whole-log-export.md`, LE3 A).
+            // A cheap check: any entry not deleted (Codex review, 8).
+            if data.events.values.contains(where: { $0.event.babyID == babyID && $0.event.deletedAt == nil }) {
+                ToolbarItem(placement: .topBarTrailing) { LogExportButton() }
+            }
+        }
         .sheet(item: $editing) { mode in
             if let me = model.me {
                 EventEditor(mode: mode, me: me, babyID: model.baby?.name ?? "")
