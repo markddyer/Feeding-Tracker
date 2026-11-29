@@ -28,7 +28,7 @@ import UserNotifications
 /// also leaves Get help now on the Lock Screen (V6 B).
 struct AskLittleLogIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Little Log"
-    static let description = IntentDescription("Ask about your log or what the NHS says. Siri reads the answer.")
+    static let description = IntentDescription("Ask about your log or what the NHS says. The answer is read aloud.")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
     static var allowedExecutionTargets: IntentExecutionTargets { [.main] }

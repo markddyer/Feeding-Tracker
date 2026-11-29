@@ -63,7 +63,7 @@ struct WatchStartFeedIntent: AppIntent {
 
 struct WatchFinishFeedIntent: AppIntent {
     static let title: LocalizedStringResource = "Finish feed"
-    static let description = IntentDescription("Finishes the feed running now. Siri then asks for the sides or the amount.")
+    static let description = IntentDescription("Finishes the feed running now, then asks for the sides or the amount.")
     static let supportedModes: IntentModes = .background
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -130,7 +130,7 @@ struct WatchAwakeIntent: AppIntent {
 
 struct WatchNappyIntent: AppIntent {
     static let title: LocalizedStringResource = "Log a nappy"
-    static let description = IntentDescription("Logs a nappy change now. For a poo, Siri asks its colour and texture.")
+    static let description = IntentDescription("Logs a nappy change now. For a poo, it asks its colour and texture.")
     static let supportedModes: IntentModes = .background
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 

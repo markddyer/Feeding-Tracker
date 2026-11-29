@@ -89,7 +89,7 @@ struct StartFeedIntent: AppIntent, LiveActivityIntent {
 /// Lock Screen widget's button can't ask, so it finishes with no questions.
 struct FinishFeedIntent: AppIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Finish feed"
-    static let description = IntentDescription("Finishes the feed running now. Siri then asks for the sides or the amount.")
+    static let description = IntentDescription("Finishes the feed running now, then asks for the sides or the amount.")
     static let supportedModes: IntentModes = .background
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
     static var allowedExecutionTargets: IntentExecutionTargets { [.main] }

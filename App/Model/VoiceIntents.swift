@@ -41,7 +41,7 @@ struct AddBottleIntent: AppIntent {
 /// "Log a nappy", with a poo's colour and texture (V1).
 struct LogNappyIntent: AppIntent {
     static let title: LocalizedStringResource = "Log a nappy"
-    static let description = IntentDescription("Logs a nappy change now. For a poo, Siri asks its colour and texture.")
+    static let description = IntentDescription("Logs a nappy change now. For a poo, it asks its colour and texture.")
     static let supportedModes: IntentModes = .background
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
     static var allowedExecutionTargets: IntentExecutionTargets { [.main] }
