@@ -427,6 +427,10 @@ struct DevScreen: View {
                 BottlesThroughDayPage(request: BottlesThroughDayRequest(
                     day: back > 0 ? PlainDate(Date(), in: zone).adding(days: -back) : nil))
             }
+        case "visit":
+            // "For the health visitor", with `-visit.range fortnight` (or `fromDate`, with
+            // `-visit.from 2026-11-01`). Launch values can't be changed by the switch.
+            NavigationStack { VisitSummaryPage() }
         case "duo":
             DuoPreview(me: me, babyID: babyID)
         case "journalDuo":

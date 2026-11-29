@@ -122,6 +122,18 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// "For the health visitor" (`16-health-visitor-summary.md`): 7 days and 14 days, by day and night,
+    /// and at the largest text size, where each day is a short list.
+    func testVisitSummary() {
+        let page = ["-sampleWeek", "30", "-openScreen", "visit"]
+        for look in ["automatic", "alwaysNight"] {
+            audit(launch(page, look: look), "for the health visitor \(look)")
+            audit(launch(page + ["-visit.range", "fortnight"], look: look), "for the health visitor 14 days \(look)")
+        }
+        audit(launch(page, largeText: true), "for the health visitor large text")
+        report()
+    }
+
     /// The Journal, with made-up firsts: the line, a first's page, the editor (empty, and with a
     /// photo in its square), the Firsts list and History with firsts in it.
     func testJournal() {

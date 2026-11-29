@@ -20,6 +20,8 @@ struct GraphsView: View {
     @State private var page: GraphPageRequest?
     /// "Bottles through the day" (`14-bottles-through-the-day.md`), from its tile.
     @State private var bottlesPage: BottlesThroughDayRequest?
+    /// "For the health visitor" (`16-health-visitor-summary.md`), from its tile.
+    @State private var visitPage: VisitSummaryRequest?
     /// "This week" (AI insights, AI11), and the graph page one of its lines asked for: opened once
     /// the card has closed, the same way as a tap on a graph (one navigation style, 21 Nov 2026).
     @State private var weekCardOpen = false
@@ -65,6 +67,8 @@ struct GraphsView: View {
                     // Who did what, the last 7 nights; tap for the page (DD3, DD9).
                     WhoDidWhatTile(who: data.whoDidIt(babyID: babyID, now: context.date),
                                    today: PlainDate(context.date, in: zone), zone: zone)
+                    // For the health visitor (HV4, `16-health-visitor-summary.md`).
+                    VisitSummaryTile { visitPage = VisitSummaryRequest() }
                     if days.isEmpty && rhythm.isEmpty {
                         growthTile
                         Tile {
@@ -106,6 +110,7 @@ struct GraphsView: View {
         .toolbar(removing: .title)
         .navigationDestination(item: $page) { GraphPage(request: $0) }
         .navigationDestination(item: $bottlesPage) { BottlesThroughDayPage(request: $0) }
+        .navigationDestination(item: $visitPage) { _ in VisitSummaryPage() }
         .task {
             #if FEEDING_DEV
             // `-graphsSheet week`: "This week" open at launch, for screenshots.
