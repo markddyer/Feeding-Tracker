@@ -268,6 +268,8 @@ struct WatchIdlePage: View {
     let askMilk: () -> Void
     let pumping: () -> Void
 
+    private var myPump: Bool { state.pumps?.contains { $0.mine } == true }
+
     var body: some View {
         WatchPageFrame(label: "Last feed") { metrics in
             let palette = WatchPalette.of(state.look(at: now))
@@ -331,8 +333,11 @@ struct WatchIdlePage: View {
                 if state.understands(WatchCapability.pump) {
                     // The width of the row when it is alone (a phone without step 2).
                     WatchTile(title: "Pumping", metrics: metrics, short: true, wide: justFinished == nil && earlier == nil, width: narrow) {
-                        DropsShape().fill(palette.textMuted).frame(width: 15, height: 15)
+                        // In the pump colour while this parent's pump runs (`20-live-pumping.md`).
+                        DropsShape().fill(myPump ? WatchPumpColour.of(state.look(at: now)) : palette.textMuted)
+                            .frame(width: 15, height: 15)
                     } action: { pumping() }
+                    .accessibilityLabel(myPump ? "Pumping: your pump is running" : "Pumping")
                 }
             }
         }

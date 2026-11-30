@@ -116,6 +116,7 @@ func fillLogExportRow(_ row: inout LogExportRow, kind: EventKind, payload: Event
         var parts: [String] = []
         if pump.side != .right { parts.append("left" + (pump.leftML.map { " \($0) ml" } ?? "")) }
         if pump.side != .left { parts.append("right" + (pump.rightML.map { " \($0) ml" } ?? "")) }
+        if running { parts.append("still running") }
         row.details = parts.joined(separator: ", ").capitalizedFirstLetter
         row.pumped = pump.totalML > 0 ? "\(pump.totalML)" : ""
     case .sleep:

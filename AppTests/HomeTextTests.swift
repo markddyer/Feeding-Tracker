@@ -24,6 +24,22 @@ struct HomeTextTests {
         #expect(HomeText.spokenElapsed(30) == "0 minutes")
     }
 
+    /// A pump with no amount yet (running, or finished with "Later") reads "Pumping", never
+    /// "Pumped 0 ml" (`20-live-pumping.md`; review, 30 Nov 2026).
+    @Test func aPumpWithNoAmountReadsPumping() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func pump(_ details: PumpDetails) -> EventSnapshot {
+            EventSnapshot(event: Event(id: "p", babyID: "b", kind: .pump, startedAt: start, timeZoneID: "Europe/London",
+                                       loggedBy: "parent-b", createdAt: start, modifiedAt: start),
+                          payload: EventPayload(pump: details))
+        }
+        let running = HomeText.chips(pump(PumpDetails(side: .both)), detailed: true)
+        #expect(running.map(\.text) == ["Pumping"])
+        #expect(!running.contains { $0.spoken.contains("ml") })
+        let measured = HomeText.chips(pump(PumpDetails(side: .left, leftML: 60)), detailed: true)
+        #expect(measured.map(\.text) == ["Pumped 60 ml"])
+    }
+
     @Test func theAgeChip() {
         #expect(HomeText.age(days: 0) == "Born today")
         #expect(HomeText.age(days: 1) == "1 day")

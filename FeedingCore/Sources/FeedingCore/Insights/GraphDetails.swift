@@ -41,10 +41,12 @@ func feedGaps(of feeds: [EventSnapshot]) -> [FeedGap] {
 }
 
 /// The feeds and pumping sessions that `graphDays` counts: live, this baby's, started by `now`.
-func graphSnapshots(_ snapshots: [EventSnapshot], babyID: String, now: Date) -> [EventSnapshot] {
-    snapshots.filter {
+/// A pump counts once it is finished (`20-live-pumping.md`): a running one has no amount yet.
+func graphSnapshots(_ snapshots: [EventSnapshot], babyID: String, now: Date, runningAt: Date? = nil) -> [EventSnapshot] {
+    let running = runningAt ?? now
+    return snapshots.filter {
         $0.event.deletedAt == nil && $0.event.babyID == babyID && $0.event.startedAt <= now
-            && ($0.event.kind == .feed || $0.event.kind == .pump)
+            && ($0.event.kind == .feed || ($0.event.kind == .pump && !$0.event.isRunningPump(at: running)))
     }
 }
 

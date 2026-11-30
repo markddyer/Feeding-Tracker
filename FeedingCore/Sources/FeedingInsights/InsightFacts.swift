@@ -222,7 +222,7 @@ extension InsightFacts {
         if let first = firstDays.values.min(), first <= yesterdayDate {
             days = Self.days(past, babyID: babyID, from: max(first, yesterdayDate.adding(days: 1 - Self.daysBack)),
                              to: yesterdayDate, firstDays: firstDays, dayHours: dayHours, timeZone: timeZone,
-                             endOfYesterday: endOfYesterday)
+                             endOfYesterday: endOfYesterday, runningAt: now)
             yesterday = days.last { $0.date == yesterdayDate }
         }
 
@@ -271,7 +271,7 @@ extension InsightFacts {
         let from = today.adding(days: -InsightQuestions.daysSent).firstMoment(in: timeZone)
         let (_, live) = entries(snapshots, babyID: babyID, from: from, confirmedDistinct: confirmedDistinct, now: now)
         let day = days(live, babyID: babyID, from: today, to: today, firstDays: [:], dayHours: dayHours,
-                       timeZone: timeZone, endOfYesterday: now).first ?? DayFacts(date: today)
+                       timeZone: timeZone, endOfYesterday: now, runningAt: now).first ?? DayFacts(date: today)
         func last(_ kind: EventKind) -> EventSnapshot? {
             live.filter { $0.event.kind == kind }.max { $0.event.startedAt < $1.event.startedAt }
         }
@@ -285,11 +285,13 @@ extension InsightFacts {
 
     private static func days(_ past: [EventSnapshot], babyID: String, from start: PlainDate, to end: PlainDate,
                              firstDays: [InsightKind: PlainDate], dayHours: DayHours, timeZone: TimeZone,
-                             endOfYesterday: Date) -> [DayFacts] {
+                             endOfYesterday: Date, runningAt: Date) -> [DayFacts] {
         let count = end.days(since: start) + 1
         guard count > 0 else { return [] }
         // The same counting as Graphs, with "now" just before today began, so today never counts.
-        let graph = Dictionary(graphDays(past, babyID: babyID, timeZone: timeZone, range: .fourWeeks, now: endOfYesterday)
+        // A pump counts as running at the real time, as on the Graphs tab (review, 30 Nov 2026).
+        let graph = Dictionary(graphDays(past, babyID: babyID, timeZone: timeZone, range: .fourWeeks, now: endOfYesterday,
+                                         runningAt: runningAt)
             .map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
         let rhythm = Dictionary(rhythmDays(past, babyID: babyID, timeZone: timeZone, dayHours: dayHours, range: .fourWeeks,
                                            now: endOfYesterday).map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
@@ -325,7 +327,8 @@ extension InsightFacts {
                     if !feed.bottles.isEmpty { day.bottleFeeds += 1 }
                     day.bottlesWithoutAmount += feed.bottles.filter { $0.ml == nil }.count
                 case .pump:
-                    if Self.pumpMissesAmount(entry.payload) { day.pumpsWithoutAmount += 1 }
+                    // A running pump has no amount yet; it isn't one missing an amount.
+                    if !entry.event.isRunningPump(at: runningAt), Self.pumpMissesAmount(entry.payload) { day.pumpsWithoutAmount += 1 }
                 case .nappy:
                     guard let nappy = entry.payload?.nappy else { day.nappiesWithUnreadDetails += 1; continue }
                     if nappy.wee { day.wees += 1 }

@@ -153,6 +153,19 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// Live pumping (`20-live-pumping.md`): the running pump's card (this parent's, and the other
+    /// parent's beside their feed) and Finish's amounts, by day, at night and at the largest text.
+    func testPumping() {
+        for look in ["automatic", "alwaysNight"] {
+            audit(launch(["-samplePumpRunning", "both"], look: look), "pump card \(look)")
+            audit(launch(["-samplePumpRunning", "other", "-sampleFeedInProgress", "other"], look: look), "other's pump \(look)")
+            audit(launch(["-samplePumpRunning", "both", "-openScreen", "pumpFinish"], look: look), "pump finish \(look)")
+        }
+        audit(launch(["-samplePumpRunning", "both"], largeText: true), "pump card large text")
+        audit(launch(["-samplePumpRunning", "both", "-openScreen", "pumpFinish"], largeText: true), "pump finish large text")
+        report()
+    }
+
     /// The keepsake book (`19-keepsake-book.md`): its screen, with the previews and the themes, by
     /// day, at night and at the largest text.
     func testKeepsake() {

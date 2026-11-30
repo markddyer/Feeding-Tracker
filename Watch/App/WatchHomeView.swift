@@ -20,6 +20,15 @@ struct WatchHomeView: View {
     @State private var pooAsk: PooAsk?
     /// Pumping, from page 1.
     @State private var pumping = false
+    /// Live pumping (`20-live-pumping.md`, PU4): "Earlier" on the start screen, and the pump whose
+    /// Finish asks the amounts.
+    @State private var earlierPump = false
+    @State private var finishingPump: String?
+    /// The pump this screen showed, so one finished or removed on the phone closes it rather than
+    /// turning into Start (where a side tap would start a new pump; review, 30 Nov 2026).
+    @State private var knownPump: String?
+    /// The start tap of each pump started here: its later taps wait for it (`after`).
+    @State private var pumpStartTaps: [String: String] = [:]
     /// The medicine list, from page 3 when there are two or more.
     @State private var medicineList = false
     /// "Add to this feed" after Finish, Just finished or Earlier (step 2).
@@ -48,7 +57,10 @@ struct WatchHomeView: View {
         _page = State(initialValue: WatchSamples.page())
         _logged = State(initialValue: WatchSamples.logged())
         _pooAsk = State(initialValue: WatchSamples.pooAsk())
-        _pumping = State(initialValue: WatchSamples.screen == "pump")
+        _pumping = State(initialValue: WatchSamples.screen == "pump" || WatchSamples.screen == "pumpFinish"
+                                       || WatchSamples.screen == "pumpEarlier")
+        _earlierPump = State(initialValue: WatchSamples.screen == "pumpEarlier")
+        _finishingPump = State(initialValue: WatchSamples.screen == "pumpFinish" ? "sample-pump" : nil)
         _medicineList = State(initialValue: WatchSamples.screen == "medicines")
         _tonightOpen = State(initialValue: WatchSamples.screen == "tonight")
         _lastNightOpen = State(initialValue: WatchSamples.screen == "lastNightCard")
@@ -157,6 +169,62 @@ struct WatchHomeView: View {
 
     /// A correction the phone has answered is no longer followed; one it turned down shows its
     /// card, unless another card is open (that one's own correction says so itself).
+    /// Live pumping (`20-live-pumping.md`, PU4): Start, then this parent's running pump, then
+    /// Finish's amounts.
+    @ViewBuilder
+    private func livePumping(_ state: WatchState, now: Date) -> some View {
+        if let pump = state.pumps?.last(where: { $0.mine }) {
+            let after = pumpStartTaps[pump.id]
+            if finishingPump == pump.id {
+                WatchFinishPumpScreen(side: pump.side, start: (state.lastPumpLeftML ?? 60, state.lastPumpRightML ?? 60)) { left, right in
+                    let at = Date()
+                    let request = link.send(.finishPump(id: pump.id, leftML: left, rightML: right), after: after, now: at)
+                    finishingPump = nil
+                    knownPump = nil
+                    pumping = false
+                    // Undo and Earlier would remove or move the whole pump: the phone's History edits it.
+                    logged = LoggedCard(id: request, entryID: pump.id, title: "Pumping logged", at: at, start: pump.startedAt,
+                                        mark: .pump, canUndo: false, canEarlier: false)
+                }
+                .environment(\.watchLook, state.look(at: now))
+            } else {
+                WatchRunningPumpPage(state: state, pump: pump) { side in
+                    link.send(.pumpSide(id: pump.id, side: side), after: after)
+                } finish: {
+                    finishingPump = pump.id
+                } discard: {
+                    link.send(.discardPump(id: pump.id), after: after)
+                    knownPump = nil
+                    pumping = false
+                } close: {
+                    knownPump = nil
+                    pumping = false
+                }
+                .environment(\.watchLook, state.look(at: now))
+                .onAppear { knownPump = pump.id }
+            }
+        } else if knownPump != nil {
+            // Finished or removed on the iPhone meanwhile.
+            WatchPumpGoneScreen {
+                knownPump = nil
+                finishingPump = nil
+                pumping = false
+            }
+            .environment(\.watchLook, state.look(at: now))
+        } else {
+            WatchStartPumpScreen { side in
+                let id = UUID().uuidString
+                pumpStartTaps[id] = link.send(.startPump(id: id, side: side))
+                knownPump = id
+            } earlier: {
+                earlierPump = true
+            } cancel: {
+                pumping = false
+            }
+            .environment(\.watchLook, state.look(at: now))
+        }
+    }
+
     private func noticeRefusedCorrections() {
         for (id, notice) in corrections {
             let outcome = link.result(of: id)
@@ -269,16 +337,21 @@ struct WatchHomeView: View {
             } close: {
                 medicineList = false
             }
+        } else if pumping, let state, state.understands(WatchCapability.runningPump), !earlierPump {
+            livePumping(state, now: now)
         } else if pumping, let state {
+            // A pump already over: "Earlier" on the start screen, or a phone without live pumping.
             WatchPumpScreen(start: state.lastExpressedML ?? 60) { side, left, right in
                 let id = UUID().uuidString
                 let at = Date()
                 let request = link.send(.pump(id: id, side: side, leftML: left, rightML: right), now: at)
                 pumping = false
+                earlierPump = false
                 logged = LoggedCard(id: request, entryID: id, title: "Pumping logged", at: at,
-                                    start: at.addingTimeInterval(-30 * 60), mark: .pump)
+                                    start: at.addingTimeInterval(-20 * 60), mark: .pump)
             } cancel: {
                 pumping = false
+                earlierPump = false
             }
         } else if addTo != nil, let state {
             WatchAddToFeedScreen(state: state, ask: $addTo) { tap, feed in

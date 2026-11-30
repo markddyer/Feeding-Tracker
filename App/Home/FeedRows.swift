@@ -114,7 +114,8 @@ struct HistoryRow: View {
 
     private var spoken: String {
         let chips = HomeText.chips(snapshot, detailed: true).map(\.spoken).joined(separator: ", ")
-        let running = snapshot.event.kind == .feed && snapshot.event.endedAt == nil ? ", running" : ""
+        let running = (snapshot.event.kind == .feed && snapshot.event.endedAt == nil)
+            || snapshot.event.isRunningPump(at: Date()) ? ", running" : ""
         let finished = finishedBy.map { ", \(secondRole) \($0.spoken)" } ?? ""
         let twice = loggedTwice ? " Logged on both phones, shown once." : ""
         let worked = loggedBy.workedOut ? ", probably" : ""

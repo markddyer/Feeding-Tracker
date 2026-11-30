@@ -39,13 +39,14 @@ struct WatchActionsTests {
         #expect(data.events["m1"]?.snapshot.payload?.medicine?.name == "Vitamin D")
     }
 
-    /// Pumping uses the phone's defaults (30 to 10 minutes before), and an amount may be left out.
+    /// Pumping just done uses the phone's "Earlier pump…" times (the 20 minutes up to the tap,
+    /// `20-live-pumping.md` PU1), and an amount may be left out.
     @Test func pumpingUsesThePhonesTimesAndMayHaveNoAmount() {
         var data = household()
         #expect(apply(&data, .pump(id: "p1", side: .both, leftML: 60, rightML: nil)) == .applied)
         let event = data.events["p1"]?.event
-        #expect(event?.startedAt == now.addingTimeInterval(-30 * 60))
-        #expect(event?.endedAt == now.addingTimeInterval(-10 * 60))
+        #expect(event?.startedAt == now.addingTimeInterval(-20 * 60))
+        #expect(event?.endedAt == now)
         let pump = data.events["p1"]?.snapshot.payload?.pump
         #expect(pump?.side == .both)
         #expect(pump?.leftML == 60)
@@ -79,10 +80,10 @@ struct WatchActionsTests {
     @Test func earlierMovesPumpingAsAWhole() {
         var data = household()
         _ = apply(&data, .pump(id: "p1", side: .left, leftML: 40, rightML: nil))
-        let start = now.addingTimeInterval(-30 * 60)
+        let start = now.addingTimeInterval(-20 * 60)
         #expect(apply(&data, .earlier(id: "p1", minutes: 20, expected: start)) == .applied)
         #expect(data.events["p1"]?.event.startedAt == start.addingTimeInterval(-1200))
-        #expect(data.events["p1"]?.event.endedAt == now.addingTimeInterval(-30 * 60))
+        #expect(data.events["p1"]?.event.endedAt == now.addingTimeInterval(-20 * 60))
     }
 
     /// Never a feed: moving a feed moves the alarms (step 3), nor another parent's entry.

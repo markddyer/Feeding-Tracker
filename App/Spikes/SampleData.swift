@@ -205,6 +205,13 @@ enum SampleData {
             default:
                 break
             }
+            // `-samplePumpRunning both` (or `left`, `right`): this parent's pump running for 7
+            // minutes; `other`: the other parent's, on both sides (`20-live-pumping.md`).
+            if let running = defaults.string(forKey: "samplePumpRunning") {
+                let side = PumpSide(rawValue: running) ?? .both
+                data.startPump(babyID: "sample-baby", side: side, by: running == "other" ? other : me, timeZoneID: zone,
+                               now: now.addingTimeInterval(-7 * 60))
+            }
             // An ask to take tonight: `fromOther` (Sam asks this parent: the card), `mine` (this
             // parent asked, no answer yet), `declined` (Sam said not tonight) or `meOnDuty` (this
             // parent is on tonight, with the button to ask).

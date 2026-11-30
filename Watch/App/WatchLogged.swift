@@ -461,6 +461,8 @@ struct WatchAmountPicker: View {
     var saveTitle = "Save"
     /// What VoiceOver says for the soft button ("Done, with no amount"; "Back").
     var noneSpoken: String?
+    /// The bottle on Save: off for a pump's amount (`20-live-pumping.md`).
+    var showsBottle = true
     let done: (Int?) -> Void
     @State private var crown: Double
     @State private var saved = 0
@@ -470,7 +472,8 @@ struct WatchAmountPicker: View {
     @Environment(\.watchLook) private var look
 
     init(title: String, start: Int, noneTitle: String = "Done", upTo: Int = 300, saveTitle: String = "Save",
-         noneSpoken: String? = nil, done: @escaping (Int?) -> Void) {
+         noneSpoken: String? = nil, showsBottle: Bool = true, done: @escaping (Int?) -> Void) {
+        self.showsBottle = showsBottle
         self.title = title
         self.noneTitle = noneTitle
         self.noneSpoken = noneSpoken
@@ -529,7 +532,7 @@ struct WatchAmountPicker: View {
                 WatchBigButton(title: noneTitle, prominent: false, compact: true) { done(nil) }
                     .frame(maxWidth: 76)
                     .accessibilityLabel(noneSpoken ?? "\(noneTitle), with no amount")
-                WatchBigButton(title: saveTitle, bottle: true, doubleTap: true, compact: true) {
+                WatchBigButton(title: saveTitle, bottle: showsBottle, doubleTap: true, compact: true) {
                     saved += 1
                     done(ml)
                 }

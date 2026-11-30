@@ -131,11 +131,9 @@ struct FeedControls: View {
                                                   : AnyLayout(TileRow(shares: [2, 1], spacing: 8))
         return layout {
             startMenu
-            BigButton(title: "Pumping", prominent: false, mark: .pump, stacked: !typeSize.isAccessibilitySize,
-                      fillsHeight: !typeSize.isAccessibilitySize) {
-                editor = .newPump
-            }
-            .accessibilityLabel("Log pumping")
+            // Asks Left, Right or Both and starts the pump then (`20-live-pumping.md`, PU3).
+            PumpingMenu(me: me, babyID: babyID, stacked: !typeSize.isAccessibilitySize,
+                        fillsHeight: !typeSize.isAccessibilitySize, onUndo: onUndo)
         }
     }
 
@@ -242,10 +240,17 @@ struct FeedControls: View {
     /// then offers to add the details. The hero says who started it.
     private func othersFeed(_ feed: EventSnapshot) -> some View {
         let name = facts.name(feed.event.loggedBy)
-        return BigButton(title: "Finish for \(name)", prominent: false) {
-            change(feed, message: "Feed finished for \(name)") { $0.finishFeed(feed.id, by: me, now: Date()) }
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8))
+                                                  : AnyLayout(TileRow(shares: [2, 1], spacing: 8))
+        return layout {
+            BigButton(title: "Finish for \(name)", prominent: false, fillsHeight: !typeSize.isAccessibilitySize) {
+                change(feed, message: "Feed finished for \(name)") { $0.finishFeed(feed.id, by: me, now: Date()) }
+            }
+            .accessibilityHint("\(name.capitalizedFirst) adds the sides and bottles. Their phone offers to add them after.")
+            // A parent can start pumping while the other gives a feed (`20-live-pumping.md`, PU3).
+            PumpingMenu(me: me, babyID: babyID, stacked: !typeSize.isAccessibilitySize,
+                        fillsHeight: !typeSize.isAccessibilitySize, onUndo: onUndo)
         }
-        .accessibilityHint("\(name.capitalizedFirst) adds the sides and bottles. Their phone offers to add them after.")
     }
 
     private func addBottle(_ milk: MilkKind) {

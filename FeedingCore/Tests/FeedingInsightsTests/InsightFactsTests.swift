@@ -227,8 +227,8 @@ struct InsightFactsCountTests {
             entry(.feed, at(2026, 11, 19, 8), payload: bottle(nil)),
             entry(.feed, at(2026, 11, 19, 11), payload: nil),
             entry(.feed, at(2026, 11, 19, 14), payload: bottle(100, .expressed)),
-            entry(.pump, at(2026, 11, 19, 15), payload: EventPayload(pump: PumpDetails(side: .both, leftML: 60))),
-            entry(.pump, at(2026, 11, 19, 18), payload: EventPayload(pump: PumpDetails(side: .left, leftML: 50))),
+            entry(.pump, at(2026, 11, 19, 15), end: at(2026, 11, 19, 15, 20), payload: EventPayload(pump: PumpDetails(side: .both, leftML: 60))),
+            entry(.pump, at(2026, 11, 19, 18), end: at(2026, 11, 19, 18, 20), payload: EventPayload(pump: PumpDetails(side: .left, leftML: 50))),
         ], now: now)
         let day = sheet.yesterday
         #expect(day?.feeds == 3)
@@ -238,6 +238,19 @@ struct InsightFactsCountTests {
         #expect(day?.formulaML == 0)
         #expect(day?.pumpSessions == 2)
         #expect(day?.pumpsWithoutAmount == 1)
+    }
+
+    /// A pump started late yesterday and still running is not "a pump with no amount", nor a
+    /// session yet; once it no longer counts as running (12 hours on), it is counted as before,
+    /// exactly as on the Graphs tab (`20-live-pumping.md`; review, 30 Nov 2026).
+    @Test func aRunningPumpIsLeftOutOfYesterday() {
+        let entries = [entry(.pump, at(2026, 11, 19, 23), payload: EventPayload(pump: PumpDetails(side: .both)))]
+        let early = facts(entries, now: at(2026, 11, 20, 8)).yesterday
+        #expect(early?.pumpSessions == 0)
+        #expect(early?.pumpsWithoutAmount == 0)
+        let later = facts(entries, now: at(2026, 11, 20, 12)).yesterday
+        #expect(later?.pumpSessions == 1)
+        #expect(later?.pumpsWithoutAmount == 1)
     }
 
     @Test func pooColoursFromAClosedList() {

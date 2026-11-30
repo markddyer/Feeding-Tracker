@@ -107,7 +107,9 @@ enum HomeText {
             return [ChipFact(mark: nil, text: "Feed", spoken: "Feed. Its details need a newer version of the app.")]
         }
         var chips = (payload.feed?.breast ?? []).map(sideChip) + (payload.feed?.bottles ?? []).map { bottleChip($0, detailed: detailed) }
-        if let pump = payload.pump {
+        // A pump with no amount yet (running, or finished with "Later") shows no "0 ml" (review,
+        // 30 Nov 2026): it reads "Pumping" below.
+        if let pump = payload.pump, pump.leftML != nil || pump.rightML != nil {
             chips.append(ChipFact(mark: .pump, text: detailed ? "Pumped \(pump.totalML) ml" : "\(pump.totalML) ml",
                                   spoken: "Pumped \(pump.totalML) ml"))
         }
@@ -223,7 +225,7 @@ enum HomeText {
         let event = entry.event
         let what: String = switch event.kind {
         case .feed: event.endedAt == nil ? "Feed running" : "Feed"
-        case .pump: "Pumping"
+        case .pump: event.isRunningPump(at: facts.now) ? "Pumping now" : "Pumping"
         case .sleep: event.endedAt == nil ? "Fell asleep" : "Sleep"
         case .nappy: entry.payload?.nappy.map { CareText.nappyKind(wee: $0.wee, poo: $0.poo).capitalizedFirst } ?? "Nappy"
         case .medicine: entry.payload?.medicine?.name ?? "Medicine"

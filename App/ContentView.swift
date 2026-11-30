@@ -446,6 +446,10 @@ struct DevScreen: View {
             ShareCardPreview(id: UserDefaults.standard.string(forKey: "firstID") ?? "sample-first-smile", babyID: babyID)
         case "export":
             ExportView(babyID: babyID)
+        case "pumpFinish":
+            // Finish's amounts for the running pump: with `-samplePumpRunning both` (or `left`, `right`).
+            PumpFinishSheet(pumpID: AppModel.shared.store.data.pumpsInProgress(babyID: babyID, now: Date()).last?.id ?? "",
+                            me: me, babyID: babyID)
         case "keepsake":
             // With `-journal.bookTheme garden` (or `plain`, `stars`, `clouds`, `sea`).
             KeepsakeBookView(babyID: babyID)

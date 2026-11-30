@@ -14,8 +14,9 @@ public enum WatchAction: Codable, Hashable, Sendable {
     case bath(id: String)
     /// A medicine from the household's list, given now.
     case medicine(id: String, name: String)
-    /// Pumping just done: from 30 to 10 minutes before the tap, as the phone's Pumping starts. An
-    /// amount may be left out.
+    /// Pumping just done ("Earlier"): for the 20 minutes up to the tap, as the phone's "Earlier
+    /// pump…" (`20-live-pumping.md`, PU1; 30 to 10 minutes before the tap until then). An amount
+    /// may be left out.
     case pump(id: String, side: PumpSide, leftML: Int?, rightML: Int?)
     /// A poo's colour and consistency, after Poo or Both. Only what is given is set.
     case pooDetails(nappyID: String, colour: PooColour?, consistency: PooConsistency?)
@@ -79,6 +80,17 @@ public enum WatchAction: Codable, Hashable, Sendable {
     case undoFinish(feedID: String, end: Date)
     /// Finish again after an Undo of Finish the phone hasn't answered: sent after it.
     case refinish(feedID: String)
+
+    // Live pumping (`20-live-pumping.md`, PU4), sent only to a phone that lists `runningPump`.
+
+    /// A pump started now on `side`.
+    case startPump(id: String, side: PumpSide)
+    /// A running pump's side changed.
+    case pumpSide(id: String, side: PumpSide)
+    /// A running pump finished now, with each side's amount or none ("Later").
+    case finishPump(id: String, leftML: Int?, rightML: Int?)
+    /// Stop · discard on a running pump.
+    case discardPump(id: String)
 }
 
 /// A new tap, with when it was made and the tap it depends on.
@@ -112,6 +124,8 @@ public struct WatchActionRequest: Codable, Hashable, Sendable, Identifiable {
              .bothPhones(let night), .undoTake(let night, _):
             "night-\(night)"
         case .gotUp(let id, _, _), .undoWake(let id, _), .wokeEarlier(let id, _, _), .undoFinish(let id, _), .refinish(let id):
+            id
+        case .startPump(let id, _), .pumpSide(let id, _), .finishPump(let id, _, _), .discardPump(let id):
             id
         }
     }
@@ -190,10 +204,13 @@ public enum WatchCapability {
     /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8). A watch whose
     /// phone doesn't list it keeps asking only the amount taken, so no tap is lost.
     public static let bottleAmounts = "bottleAmounts"
+    /// Live pumping (`20-live-pumping.md`, PU4): start, side, finish and discard. A watch whose
+    /// phone doesn't list it keeps its "pumping just done" screen.
+    public static let runningPump = "runningPump"
 
     /// Everything this version understands.
     public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends,
-                             bottleAmounts]
+                             bottleAmounts, runningPump]
 }
 
 extension WatchActionRequest {
@@ -211,6 +228,7 @@ extension WatchActionRequest {
         case .amounts: WatchCapability.bottleAmounts
         case .claimNight, .askNight, .declineAsk, .withdrawAsk, .bothPhones, .undoTake: WatchCapability.tonight
         case .gotUp, .undoWake, .wokeEarlier, .undoFinish, .refinish: WatchCapability.ends
+        case .startPump, .pumpSide, .finishPump, .discardPump: WatchCapability.runningPump
         }
     }
 }
@@ -249,8 +267,7 @@ extension HouseholdData {
             outcome = .applied
         case .pump(let id, let side, let leftML, let rightML):
             guard events[id] == nil else { return .unchanged }
-            add(id: id, kind: .pump, babyID: babyID, startedAt: at.addingTimeInterval(-30 * 60),
-                endedAt: at.addingTimeInterval(-10 * 60),
+            add(id: id, kind: .pump, babyID: babyID, startedAt: at.addingTimeInterval(-20 * 60), endedAt: at,
                 payload: EventPayload(pump: PumpDetails(side: side, leftML: leftML, rightML: rightML)),
                 by: me, timeZoneID: timeZoneID, now: at)
             outcome = .applied
@@ -376,6 +393,35 @@ extension HouseholdData {
             guard let feed = events[id]?.event, feed.isLiveFeed else { return .refused }
             guard feed.endedAt == nil else { return .unchanged }
             outcome = finishFeed(id, by: me, now: max(at, feed.startedAt)) ? .applied : .refused
+        case .startPump(let id, let side):
+            guard events[id] == nil else { return .unchanged }
+            startPump(id: id, babyID: babyID, side: side, by: me, timeZoneID: timeZoneID, now: at)
+            outcome = .applied
+        case .pumpSide(let id, let side):
+            guard let snapshot = events[id]?.snapshot, snapshot.event.kind == .pump, snapshot.event.deletedAt == nil
+            else { return unknownPump(id, request) }
+            guard snapshot.event.endedAt == nil else { return .refused }
+            guard snapshot.payload?.pump?.side != side else { return .unchanged }
+            outcome = setPumpSide(id, to: side, by: me, now: max(at, snapshot.event.startedAt)) ? .applied : .refused
+        case .finishPump(let id, let leftML, let rightML):
+            guard let snapshot = events[id]?.snapshot, snapshot.event.kind == .pump, snapshot.event.deletedAt == nil
+            else { return unknownPump(id, request) }
+            if snapshot.event.endedAt != nil {
+                // Finished already: by this same tap sent twice, or by the other phone.
+                let pump = snapshot.payload?.pump
+                let same = pump?.leftML == (pump?.side == .right ? nil : PumpAmounts.clean(leftML))
+                    && pump?.rightML == (pump?.side == .left ? nil : PumpAmounts.clean(rightML))
+                return same ? .unchanged : .refused
+            }
+            outcome = finishPump(id, leftML: leftML, rightML: rightML, by: me, now: max(at, snapshot.event.startedAt))
+                ? .applied : .refused
+        case .discardPump(let id):
+            guard let event = events[id]?.event, event.kind == .pump else { return unknownPump(id, request) }
+            guard event.deletedAt == nil else { return .unchanged }
+            // Only a pump still running: a finished one is removed from the phone's History.
+            guard event.endedAt == nil else { return .refused }
+            if !undoAdd(id, now: now) { delete(id, by: me, now: max(at, event.startedAt)) }
+            outcome = .applied
         case .undoFinish(let id, let end):
             guard let event = events[id]?.event, event.isLiveFeed else { return .refused }
             guard event.endedAt != nil else { return .unchanged }
@@ -399,6 +445,13 @@ extension HouseholdData {
         }
         if outcome == .applied { events[request.entryID]?.uploadNotBefore = nil }
         return outcome
+    }
+
+    /// A pump tap about a pump this phone doesn't have: it waits only when it names its start tap
+    /// (`after`), which may still be on its way; otherwise the pump is gone (removed outright by
+    /// an Undo) and the tap is turned down, so the watch never waits for it (review, 30 Nov 2026).
+    private func unknownPump(_ id: String, _ request: WatchActionRequest) -> WatchOutcome {
+        events[id] == nil && request.after != nil ? .waiting : .refused
     }
 
     /// The sleeps a Woke up tap from the watch ended ("watch:<tap>"), still ended, by this parent,
@@ -541,8 +594,16 @@ extension WatchState {
         case .doneBy(let id, let member):
             if state.lastNappy?.id == id { state.lastNappy?.doneBy = member }
         case .pump, .undo:
-            // Nothing on the watch's pages shows pumping; an Undo shows once the phone answers.
+            // A pump just done shows only on its Logged card; an Undo shows once the phone answers.
             break
+        case .startPump(let id, let side):
+            guard state.pumps?.contains(where: { $0.id == id }) != true else { break }
+            state.pumps = (state.pumps ?? []) + [WatchPump(id: id, startedAt: request.at, side: side, mine: true, byName: "",
+                                                          byColour: state.myColour)]
+        case .pumpSide(let id, let side):
+            if let index = state.pumps?.firstIndex(where: { $0.id == id }) { state.pumps?[index].side = side }
+        case .finishPump(let id, _, _), .discardPump(let id):
+            state.pumps?.removeAll { $0.id == id }
         case .addBottle(let id, let bottleID, let milk, let ml):
             let bottle = Bottle(id: bottleID, milk: milk, ml: ml)
             if state.running?.id == id, state.running?.bottles.contains(where: { $0.id == bottleID }) == false {

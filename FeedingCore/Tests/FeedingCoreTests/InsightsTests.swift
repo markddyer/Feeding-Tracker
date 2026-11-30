@@ -89,7 +89,7 @@ struct SummaryTests {
             snapshot(dayAgo, payload: breast(.left, .right)),
             snapshot(at(2026, 11, 14, 2, 0), payload: bottles((.expressed, 60))),
             snapshot(at(2026, 11, 14, 6, 0), payload: mixed),
-            snapshot(at(2026, 11, 14, 7, 0), kind: .pump, payload: EventPayload(pump: PumpDetails(side: .both, leftML: 50, rightML: 40))),
+            finished(snapshot(at(2026, 11, 14, 7, 0), kind: .pump, payload: EventPayload(pump: PumpDetails(side: .both, leftML: 50, rightML: 40)))),
             snapshot(now, payload: bottles((.formula, nil))),
             // Not counted: too early, deleted, another baby, an unknown kind.
             snapshot(dayAgo.addingTimeInterval(-1), payload: bottles((.formula, 90))),
@@ -115,7 +115,7 @@ struct SummaryTests {
     }
 
     @Test func aPumpWithoutAmountsStillCountsAsASession() {
-        let pump = snapshot(at(2026, 11, 14, 10, 0), kind: .pump, payload: EventPayload(pump: PumpDetails(side: .left)))
+        let pump = finished(snapshot(at(2026, 11, 14, 10, 0), kind: .pump, payload: EventPayload(pump: PumpDetails(side: .left))))
         let result = summarise([pump], babyID: baby, from: dayAgo, to: now)
         #expect(result.pumpSessions == 1)
         #expect(result.pumpedML == 0)
@@ -168,4 +168,12 @@ struct DuplicateTests {
         let events = [event(10, 0, id: "a", by: parentA), event(10, 1, id: "b", by: parentB)]
         #expect(duplicateFeeds(events, confirmedDistinct: [["a", "b"]]).isEmpty)
     }
+}
+
+/// A pump that has ended 20 minutes after it started, as every pump logged by the form or the
+/// watch has (`20-live-pumping.md`): one with no end and a recent start is running.
+func finished(_ snapshot: EventSnapshot) -> EventSnapshot {
+    var snapshot = snapshot
+    snapshot.event.endedAt = snapshot.event.startedAt.addingTimeInterval(20 * 60)
+    return snapshot
 }

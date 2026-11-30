@@ -124,6 +124,26 @@ public struct WatchNappy: Codable, Hashable, Sendable {
 }
 
 /// Everything the watch shows, made by the phone.
+/// A pump running now, for the watch (`20-live-pumping.md`, PU4).
+public struct WatchPump: Codable, Hashable, Sendable {
+    public var id: String
+    public var startedAt: Date
+    public var side: PumpSide
+    /// Started by this watch's parent.
+    public var mine: Bool
+    public var byName: String
+    public var byColour: String
+
+    public init(id: String, startedAt: Date, side: PumpSide, mine: Bool, byName: String, byColour: String) {
+        self.id = id
+        self.startedAt = startedAt
+        self.side = side
+        self.mine = mine
+        self.byName = byName
+        self.byColour = byColour
+    }
+}
+
 public struct WatchState: Codable, Hashable, Sendable {
     /// Raised when a field the watch must understand is added. 2 (17 Nov 2026): the sleep and the
     /// last nappy. 3 (21 Nov 2026, `11-watch-parity.md` step 1): the new taps the phone
@@ -193,6 +213,11 @@ public struct WatchState: Codable, Hashable, Sendable {
     /// The baby's name, for Siri's questions on the watch ("How much formula did Sam drink?",
     /// `docs/planning/15-hands-free-siri.md`). Nil from an older phone: Siri says "the baby".
     public var babyName: String?
+    /// The pumps running now, oldest first (`20-live-pumping.md`, PU4). Nil from an older phone.
+    public var pumps: [WatchPump]? = nil
+    /// Where a finished pump's wheels start: the last pump's amount from each side.
+    public var lastPumpLeftML: Int? = nil
+    public var lastPumpRightML: Int? = nil
 
     public init(version: Int = WatchState.currentVersion, madeAt: Date, setUp: Bool, lastFeedStart: Date? = nil,
                 previousFeedStart: Date? = nil, window: FeedWindowSettings = .init(), timeZoneID: String = "Europe/London",
@@ -588,6 +613,14 @@ extension HouseholdData {
         }
         state.medicines = watchMedicines(babyID: babyID, now: now)
         state.lastBath = lastBath(babyID: babyID, now: now)
+        state.pumps = pumpsInProgress(babyID: babyID, now: now).map { pump in
+            let by = pumper(pump)
+            return WatchPump(id: pump.id, startedAt: pump.event.startedAt, side: pump.payload?.pump?.side ?? .both,
+                             mine: by == me, byName: names[by] ?? "Other parent", byColour: colours[by] ?? "teal")
+        }
+        let lastPump = lastPumpAmounts(babyID: babyID)
+        state.lastPumpLeftML = lastPump.left
+        state.lastPumpRightML = lastPump.right
         // `visible` already leaves out a copy logged on both phones.
         let finished = visible.filter { $0.event.isLiveFeed && $0.event.babyID == babyID && $0.event.endedAt != nil }
             .sorted { ($0.event.startedAt, $0.event.id) > ($1.event.startedAt, $1.event.id) }

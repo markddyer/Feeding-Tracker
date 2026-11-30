@@ -86,12 +86,16 @@ final class StartFeedMenuFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Start feed"].waitForExistence(timeout: 3))
     }
 
+    /// Pumping is a menu now (`20-live-pumping.md`): "Earlier pump…" opens the form.
     func testPumpingOpensItsForm() {
         let app = launch()
-        let pumping = app.buttons["Log pumping"]
+        let pumping = app.buttons["Pumping"]
         XCTAssertTrue(pumping.waitForExistence(timeout: 8))
         pumping.tap()
-        XCTAssertTrue(app.staticTexts["Pumping"].waitForExistence(timeout: 3))
+        let earlier = app.buttons["Earlier pump…"]
+        XCTAssertTrue(earlier.waitForExistence(timeout: 3))
+        earlier.tap()
+        XCTAssertTrue(app.staticTexts["Earlier pump"].waitForExistence(timeout: 3))
         app.buttons["Cancel"].tap()
     }
 

@@ -42,7 +42,11 @@ struct EventEditor: View {
         case .newFeed:
             snapshot = Self.blank(.feed, babyID: babyID, me: me, now: now)
         case .newPump:
+            // "Earlier pump…" (`20-live-pumping.md`, PU1): one just over, for the 20 minutes up to
+            // now (no longer 30 to 10 minutes before).
             var pump = Self.blank(.pump, babyID: babyID, me: me, now: now)
+            pump.event.startedAt = now.addingTimeInterval(-20 * 60)
+            pump.event.endedAt = now
             pump.payload = EventPayload(pump: PumpDetails(side: .both))
             snapshot = pump
         }
@@ -133,7 +137,7 @@ struct EventEditor: View {
     private var title: String {
         switch mode {
         case .newFeed: "Earlier feed"
-        case .newPump: "Pumping"
+        case .newPump: "Earlier pump"
         case .edit: isPump ? "Pumping" : "Feed"
         }
     }
@@ -151,6 +155,13 @@ struct EventEditor: View {
         Section {
             DatePicker("Started", selection: $draft.event.startedAt, in: ...Date().addingTimeInterval(60))
             Toggle("Finished", isOn: $finished)
+                // Turned on for an entry still running (a running pump, say): it ends now, as its
+                // Finish would, and the time below can then be moved (review, 30 Nov 2026).
+                .onChange(of: finished) { _, isOn in
+                    if isOn, draft.event.endedAt == nil {
+                        draft.event.endedAt = max(Date(), draft.event.startedAt)
+                    }
+                }
             if finished {
                 DatePicker("Ended", selection: Binding {
                     draft.event.endedAt ?? draft.event.startedAt.addingTimeInterval(20 * 60)

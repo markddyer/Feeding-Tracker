@@ -209,6 +209,10 @@ struct HomeTopLines: View {
         if case .askedOfMe(let ask) = facts.askStatus {
             AskCard(ask: ask, facts: facts, me: me, onUndo: onUndo)
         }
+        // A pump running, on both phones (`20-live-pumping.md`, PU3).
+        ForEach(facts.data.pumpsInProgress(babyID: babyID, now: facts.now), id: \.id) { pump in
+            PumpCard(pump: pump, facts: facts, me: me, babyID: babyID, onUndo: onUndo)
+        }
         // Each morning until 12:00: last night, as a handover (X3, DD4), with the AI's card when
         // there is one (AI insights, the parents' pick A). From then until the night starts, the
         // card alone as a slim line.

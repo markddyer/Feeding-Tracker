@@ -84,6 +84,12 @@ enum WatchSamples {
             state.lastNappy = nil
         case "asleep":
             state.sleep = WatchSleep(id: "sample-sleep", start: now.addingTimeInterval(-80 * 60))
+        case "pumping":
+            // This parent's pump running for 7 minutes on both sides (`20-live-pumping.md`).
+            state.pumps = [WatchPump(id: "sample-pump", startedAt: now.addingTimeInterval(-7 * 60), side: .both, mine: true,
+                                     byName: "", byColour: "lavender")]
+            state.lastPumpLeftML = 50
+            state.lastPumpRightML = 40
         case "notSetUp":
             state = WatchState(madeAt: now, setUp: false)
         default:

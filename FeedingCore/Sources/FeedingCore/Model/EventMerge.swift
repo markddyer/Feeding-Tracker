@@ -173,6 +173,28 @@ public func merge(local: EventSnapshot, server: EventSnapshot, changedLocally: S
         result.payload?.setStamp(field, mine)
         applied.insert(field)
     }
+    // A finished pump keeps the amounts its Finish gave (`20-live-pumping.md`; review, 30 Nov
+    // 2026): a side change made on the other phone while it ran (or its Undo) carries no amounts,
+    // and must never replace them, whichever stamp is later. Both phones end on the same details.
+    if result.event.kind == .pump, result.event.endedAt != nil {
+        func hasAmounts(_ snapshot: EventSnapshot) -> Bool {
+            snapshot.payload?.pump.map { $0.leftML != nil || $0.rightML != nil } ?? false
+        }
+        let later = [local.payload?.stamp(.pump), server.payload?.stamp(.pump)].compactMap { $0 }.max()
+        if !hasAmounts(result) {
+            if hasAmounts(server), applied.contains(.pump) {
+                result.copy(.pump, from: server)
+                if let later { result.payload?.setStamp(.pump, later) }
+                applied.remove(.pump)
+                overruled.insert(.pump)
+            } else if hasAmounts(local), overruled.contains(.pump) {
+                result.copy(.pump, from: local)
+                if let later { result.payload?.setStamp(.pump, later) }
+                overruled.remove(.pump)
+                applied.insert(.pump)
+            }
+        }
+    }
     // A "got up" belongs to one ending (engineering review, D8 A). When the merged ending isn't
     // the one the merged "got up" was given for, the copy whose "got up" matches it wins, if
     // either does; otherwise the mismatch stays and is ignored (`Event.validGotUp`). So a late

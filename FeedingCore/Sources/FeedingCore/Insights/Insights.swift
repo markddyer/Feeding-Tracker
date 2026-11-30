@@ -70,6 +70,8 @@ public func summarise(_ snapshots: [EventSnapshot], babyID: String, from start: 
             summary.expressedML += feed.ml(of: .expressed)
             summary.formulaML += feed.ml(of: .formula)
         case .pump:
+            // Counted once finished (`20-live-pumping.md`): a running pump has no amount yet.
+            guard !event.isRunningPump(at: end) else { continue }
             summary.pumpSessions += 1
             summary.pumpedML += snapshot.payload?.pump?.totalML ?? 0
         default:

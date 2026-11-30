@@ -69,9 +69,11 @@ public struct GraphDay: Hashable, Sendable, Identifiable {
 /// feed or pump, so a new household sees no empty days before it began. Deleted events, other
 /// babies and anything that starts after `now` are left out; pass `visibleSnapshots`, so a feed
 /// logged on both phones counts once.
+/// `runningAt`: the real time, when `now` is an earlier cut-off (the AI's facts count up to the end
+/// of yesterday), so a pump counts as running exactly as on the Graphs tab.
 public func graphDays(_ snapshots: [EventSnapshot], babyID: String, timeZone: TimeZone,
-                      range: GraphRange, now: Date) -> [GraphDay] {
-    let live = graphSnapshots(snapshots, babyID: babyID, now: now)
+                      range: GraphRange, now: Date, runningAt: Date? = nil) -> [GraphDay] {
+    let live = graphSnapshots(snapshots, babyID: babyID, now: now, runningAt: runningAt)
     guard let first = live.map(\.event.startedAt).min() else { return [] }
     let today = PlainDate(now, in: timeZone)
     let firstDay = PlainDate(first, in: timeZone)
