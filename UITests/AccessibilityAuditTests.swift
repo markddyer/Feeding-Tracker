@@ -153,6 +153,17 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// The keepsake book (`19-keepsake-book.md`): its screen, with the previews and the themes, by
+    /// day, at night and at the largest text.
+    func testKeepsake() {
+        let book = ["-sampleFirsts", "YES", "-openScreen", "keepsake", "-journal.bookTheme", "garden"]
+        for look in ["automatic", "alwaysNight"] {
+            audit(launch(book, look: look), "keepsake book \(look)")
+        }
+        audit(launch(book, largeText: true), "keepsake book large text")
+        report()
+    }
+
     /// "Who does what" (`09-who-does-what.md`, DT9): the page at each range, its question, Home's
     /// morning line and Undo card, the sleep's editor, and History with copies.
     func testWhoDoesWhat() {

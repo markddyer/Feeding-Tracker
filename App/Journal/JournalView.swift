@@ -17,6 +17,8 @@ struct JournalView: View {
     @State private var adding: FirstEditor.Mode?
     @State private var settingBirthDate = false
     @State private var exporting = false
+    /// "Make a keepsake book" (`docs/planning/19-keepsake-book.md`).
+    @State private var makingBook = false
     /// "Not now" on the birth-date row hides it on this phone (design review D14).
     @AppStorage("journal.birthDateRowHidden") private var birthDateRowHidden = false
     /// A photo taken here wasn't copied to Photos (permission declined): said once (D20).
@@ -93,6 +95,7 @@ struct JournalView: View {
                 Menu {
                     Button { settingBirthDate = true } label: { Label("Birth date", systemImage: "birthday.cake") }
                     Button { exporting = true } label: { Label("Export the journal", systemImage: "square.and.arrow.down") }
+                    Button { makingBook = true } label: { Label("Make a keepsake book", systemImage: "book") }
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
@@ -101,6 +104,7 @@ struct JournalView: View {
         }
         .sheet(isPresented: $settingBirthDate) { BirthDateEditor(babyID: babyID) }
         .sheet(isPresented: $exporting) { ExportView(babyID: babyID) }
+        .sheet(isPresented: $makingBook) { KeepsakeBookView(babyID: babyID) }
         .sheet(item: $adding) { mode in
             FirstEditor(mode: mode, me: me, babyID: babyID) { outcome in
                 UndoCenter.shared.show(JournalUndo.action(for: outcome, me: me))
@@ -111,6 +115,7 @@ struct JournalView: View {
         .onChange(of: target?.wrappedValue, initial: true) { openTarget() }
         .onChange(of: NotificationTaps.shared.exportRequests, initial: true) {
             if NotificationTaps.shared.takePendingExport() { exporting = true }
+            if NotificationTaps.shared.takePendingBook() { makingBook = true }
         }
         .onChange(of: model.store.data.events.count) { openTarget() }
         // Waits for the width, so it knows whether the open Duo shows two columns.

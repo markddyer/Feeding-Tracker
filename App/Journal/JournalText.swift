@@ -70,6 +70,36 @@ enum JournalText {
         count == 1 ? "Save without this one" : "Save without these \(count)"
     }
 
+    /// The keepsake book screen's words for each state (`docs/planning/19-keepsake-book.md`).
+    static func book(_ state: JournalExporter.State) -> (heading: String, detail: String?) {
+        switch state {
+        case .ready:
+            ("One page for each first",
+             "Oldest first, with a front page. Print it at home, or take it to any print shop. It holds your photos and notes: keep it somewhere private. It carries on if you lock the iPhone.")
+        case .gettingPhotos(let done, let total):
+            ("Getting photos: \(done) of \(total)", "It carries on if you lock the iPhone.")
+        case .packing:
+            ("Making the book", nil)
+        case .done(_, let leftOut) where leftOut > 0:
+            ("The book is ready",
+             "It leaves out \(leftOut == 1 ? "1 photo" : "\(leftOut) photos") that weren't on this iPhone. Save it to Files, print it, or send it to a print shop. It stays here until you close this screen.")
+        case .done:
+            ("The book is ready", "Save it to Files, print it, or send it to a print shop. It stays here until you close this screen.")
+        case .missing(let titles):
+            ("\(titles.count == 1 ? "A photo" : "Photos") couldn't be fetched",
+             "From \(titles.count == 1 ? "this first" : "these firsts"). Check the connection and try again, or make the book without \(titles.count == 1 ? "it" : "them").")
+        case .stopped:
+            ("The book stopped before it finished", "Nothing was kept. Try again.")
+        case .noSpace:
+            ("Not enough space on this iPhone", "The book needs room for the photos and the file, and some space is always kept free for feeds.")
+        }
+    }
+
+    /// "Make it without these 3", or "Make it without this one".
+    static func makeWithout(_ count: Int) -> String {
+        count == 1 ? "Make it without this one" : "Make it without these \(count)"
+    }
+
     /// The notice on the other phone when a first is logged (X1, D8): facts only, no photo.
     static func newFirstNotice(name: String, title: String?) -> String {
         guard let title, !title.isEmpty else { return "\(name) logged a first" }

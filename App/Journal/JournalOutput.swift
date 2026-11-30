@@ -216,6 +216,9 @@ final class JournalExporter {
         var useBackgroundTask = true
         /// Where an export's state is kept for a notification's tap after the app was closed.
         var defaults: UserDefaults = .standard
+        /// The keepsake book in place of the zip (`docs/planning/19-keepsake-book.md`): it makes
+        /// the PDF in `folder`, leaving out the given items, and says how many pages are done.
+        var makeBook: (@MainActor (_ leavingOut: Set<String>, _ folder: URL, _ progress: @escaping @MainActor (Int, Int) -> Void) async throws -> URL)?
     }
 
     private let sources: Sources
@@ -230,7 +233,10 @@ final class JournalExporter {
     /// Items confirmed missing: "Save without these" leaves them out.
     private var missingIDs: Set<String> = []
     private var leavingObserver: NSObjectProtocol?
-    private static let resumeKey = "journal.exportResume"
+    /// True when it makes the keepsake book.
+    var isBook: Bool { sources.makeBook != nil }
+    private var resumeKey: String { isBook ? "journal.bookResume" : "journal.exportResume" }
+    private var taskTitle: String { isBook ? "Making the keepsake book" : "Exporting the journal" }
 
     init(sources: Sources) {
         self.sources = sources
@@ -266,6 +272,31 @@ final class JournalExporter {
             freeSpace: { files?.freeSpace() ?? 0 }))
     }
 
+    /// The keepsake book's own sources: the same fetching, space and background rules as the
+    /// export, with the book's photos, made in the theme `theme` gives when it starts.
+    static func liveBook(babyID: String, theme: @escaping @MainActor () -> KeepsakeTheme) -> JournalExporter {
+        let model = AppModel.shared
+        let files = MediaFiles.appGroup()
+        return JournalExporter(sources: Sources(
+            plan: { leavingOut in
+                let book = model.store.data.keepsakeBook(babyID: babyID, leavingOut: leavingOut)
+                return JournalExportPlan(items: book.firsts.flatMap { first in
+                    first.media.map { JournalExportPlan.Item(mediaID: $0, title: first.title, fileName: $0) }
+                }, listText: "")
+            },
+            files: files,
+            fetch: { ids, progress in await model.media.fetchForExport(ids, progress: progress) },
+            byteSizes: { model.media.byteSizes() },
+            freeSpace: { files?.freeSpace() ?? 0 },
+            makeBook: { leavingOut, folder, progress in
+                guard let files else { throw KeepsakePaper.DrawError.couldNotDraw }
+                let book = model.store.data.keepsakeBook(babyID: babyID, leavingOut: leavingOut)
+                let url = folder.appendingPathComponent("\(HouseholdData.safeName(book.fileTitle)) \(today()).pdf")
+                try await KeepsakePaper.write(book, theme: theme(), files: files, isVideo: { model.isVideo($0) }, to: url, progress: progress)
+                return url
+            }))
+    }
+
     var isWorking: Bool { work != nil }
 
     /// Export, or try again. `skippingMissing`: "Save without these", packing what is here.
@@ -277,12 +308,14 @@ final class JournalExporter {
         let leaveOut = skippingMissing ? missingIDs : []
         if !skippingMissing { missingIDs = [] }
         keepOpen = false
-        state = skippingMissing ? .packing : .gettingPhotos(done: 0, total: sources.plan([]).items.count)
+        let total = sources.plan([]).items.count
+        // With no photos to get, it goes straight to making the file (never "0 of 0").
+        state = skippingMissing || total == 0 ? .packing : .gettingPhotos(done: 0, total: total)
         work = Task {
             if sources.useBackgroundTask, let identifier = registerBackgroundTask(attempt: attempt, leaveOut: leaveOut) {
                 pendingRequest = identifier
-                let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Exporting the journal",
-                                                               subtitle: skippingMissing ? "Packing the file" : "Getting photos")
+                let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: taskTitle,
+                                                               subtitle: skippingMissing ? (isBook ? "Making the pages" : "Packing the file") : "Getting photos")
                 request.strategy = .fail
                 if (try? await BGTaskScheduler.shared.submitTaskRequest(request)) != nil {
                     // Accepted: its handler runs the export. If it hasn't begun within 10 seconds,
@@ -353,7 +386,7 @@ final class JournalExporter {
         // Room for what is still to fetch and for the packed file, with the reserve kept (D19);
         // checked again before packing, from the files themselves.
         let toFetch = ids.filter { !files.hasFile($0) }.reduce(Int64(0)) { $0 + (sizes[$1] ?? 0) }
-        let packed = ids.reduce(Int64(0)) { $0 + (sizes[$1] ?? Self.fileSize(files.fileURL($1))) }
+        let packed = ids.reduce(Int64(0)) { $0 + finalSize(sizes[$1] ?? Self.fileSize(files.fileURL($1))) }
         guard SpaceRule.exportFits(toDownload: toFetch, packedFile: packed, free: sources.freeSpace()) else {
             state = .noSpace
             end(success: false)
@@ -382,28 +415,39 @@ final class JournalExporter {
 
         let plan = sources.plan(leaveOut)
         // From the files themselves, with the list and room for the zip's own overhead.
-        let needed = plan.items.reduce(Int64(plan.listText.utf8.count)) { $0 + Self.fileSize(files.fileURL($1.mediaID)) }
+        let needed = plan.items.reduce(Int64(plan.listText.utf8.count)) { $0 + finalSize(Self.fileSize(files.fileURL($1.mediaID))) }
         guard SpaceRule.fits(needed + needed / 50 + 1_000_000, free: sources.freeSpace()) else {
             state = .noSpace
             end(success: false)
             return
         }
         state = .packing
-        backgroundTask?.updateTitle("Exporting the journal", subtitle: "Packing the file")
+        backgroundTask?.updateTitle(taskTitle, subtitle: isBook ? "Making the pages" : "Packing the file")
         let folder = MediaStore.exportsFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.folder = folder
         let base = Int64(ids.count)
         do {
-            let zip = try await Self.pack(plan, files: files, into: folder) { [weak self] staged in
-                guard let self, self.attempt == attempt else { return }
-                backgroundTask?.progress.completedUnitCount = base + Int64(staged)
+            let file: URL
+            if let makeBook = sources.makeBook {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                file = try await makeBook(leaveOut, folder) { [weak self] done, total in
+                    guard let self, self.attempt == attempt, total > 0 else { return }
+                    // The pages count too, so iOS sees the book moving on (review, 30 Nov 2026).
+                    backgroundTask?.progress.totalUnitCount = base + Int64(total) + 1
+                    backgroundTask?.progress.completedUnitCount = base + Int64(done)
+                }
+            } else {
+                file = try await Self.pack(plan, files: files, into: folder) { [weak self] staged in
+                    guard let self, self.attempt == attempt else { return }
+                    backgroundTask?.progress.completedUnitCount = base + Int64(staged)
+                }
             }
             guard self.attempt == attempt, !Task.isCancelled else {
                 try? FileManager.default.removeItem(at: folder)
                 return
             }
-            backgroundTask?.progress.completedUnitCount = base * 2 + 1
-            state = .done(zip, leftOut: leaveOut.count)
+            if let progress = backgroundTask?.progress { progress.completedUnitCount = progress.totalUnitCount }
+            state = .done(file, leftOut: leaveOut.count)
             clearResume()
             end(success: true)
         } catch {
@@ -420,9 +464,9 @@ final class JournalExporter {
     private func showMissing(_ ids: Set<String>, in plan: JournalExportPlan) {
         missingIDs = ids
         state = .missing(Self.titles(plan.items.filter { ids.contains($0.mediaID) }))
-        sources.defaults.set(["missing": ids.sorted()], forKey: Self.resumeKey)
+        sources.defaults.set(["missing": ids.sorted()], forKey: resumeKey)
         if UIApplication.shared.applicationState != .active {
-            Self.notify("Some photos couldn't be fetched for the export. Tap to choose what to do.")
+            notify("Some photos couldn't be fetched for the \(isBook ? "keepsake book" : "export"). Tap to choose what to do.")
         }
         end(success: false)
     }
@@ -435,14 +479,14 @@ final class JournalExporter {
         work = nil
         removeFiles()
         state = .stopped
-        sources.defaults.set(["stopped": true], forKey: Self.resumeKey)
-        Self.notify("The export stopped before it finished. Tap to try again.")
+        sources.defaults.set(["stopped": true], forKey: resumeKey)
+        notify(isBook ? "The keepsake book stopped before it finished. Tap to try again." : "The export stopped before it finished. Tap to try again.")
         finishBackgroundTask(success: false)
     }
 
     /// An export a notification was about, after the app was closed: shown as it was left.
     private func restore() {
-        guard let saved = sources.defaults.dictionary(forKey: Self.resumeKey) else { return }
+        guard let saved = sources.defaults.dictionary(forKey: resumeKey) else { return }
         if let ids = saved["missing"] as? [String] {
             // Only items still named by a first and still not on this phone.
             let items = sources.plan([]).items.filter { ids.contains($0.mediaID) && sources.files?.hasFile($0.mediaID) != true }
@@ -458,7 +502,7 @@ final class JournalExporter {
     }
 
     private func clearResume() {
-        sources.defaults.removeObject(forKey: Self.resumeKey)
+        sources.defaults.removeObject(forKey: resumeKey)
     }
 
     private func end(success: Bool) {
@@ -511,7 +555,7 @@ final class JournalExporter {
         return try await withTaskCancellationHandler { try await packer.value } onCancel: { packer.cancel() }
     }
 
-    nonisolated private static func today() -> String {
+    nonisolated static func today() -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
@@ -525,19 +569,28 @@ final class JournalExporter {
         return (error.userInfo[NSUnderlyingErrorKey] as? Error).map(isDiskFull) ?? false
     }
 
+    /// What an item adds to the finished file: all of it in the export's zip; in the book, at
+    /// most a print-size picture (a photo, or one frame of a video), well under a megabyte.
+    private func finalSize(_ size: Int64) -> Int64 {
+        isBook ? min(size, 1_000_000) : size
+    }
+
     private static func fileSize(_ url: URL) -> Int64 {
         Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
     /// The export's notice; a tap opens the Export screen as it was left (`NotificationTaps`).
     nonisolated static let noticeID = "journalExport"
+    /// The keepsake book's notice; a tap opens the book's screen as it was left.
+    nonisolated static let bookNoticeID = "journalBook"
 
-    private static func notify(_ body: String) {
+    private func notify(_ body: String) {
         let content = UNMutableNotificationContent()
         content.body = body
         content.sound = nil
         content.interruptionLevel = .active
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: noticeID, content: content, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: isBook ? Self.bookNoticeID : Self.noticeID,
+                                                                    content: content, trigger: nil))
     }
 }
 
@@ -574,9 +627,22 @@ struct ExportView: View {
         .onDisappear { exporter.close() }
     }
 
-    @ViewBuilder
     private var content: some View {
-        let words = JournalText.export(exporter.state)
+        ExporterControls(exporter: exporter, words: JournalText.export, start: "Export", saveWithout: JournalText.saveWithout)
+    }
+}
+
+/// What the Export and keepsake book screens show under their headings: the state's words, then
+/// its buttons (design review D12): Start; the progress and Cancel; "Save the file"; the missing
+/// items with "Save without these 3" and "Try again"; "Try again" after a stop or a full disk.
+struct ExporterControls: View {
+    let exporter: JournalExporter
+    let words: (JournalExporter.State) -> (heading: String, detail: String?)
+    let start: String
+    let saveWithout: (Int) -> String
+
+    var body: some View {
+        let words = words(exporter.state)
         Text(words.heading).feedText(.dayHeading)
         if let detail = words.detail {
             Text(detail).feedText(.body).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
@@ -588,7 +654,7 @@ struct ExportView: View {
         }
         switch exporter.state {
         case .ready:
-            button("Export") { exporter.start() }
+            button(start) { exporter.start() }
         case .gettingPhotos(let done, let total):
             ProgressView(value: Double(done), total: Double(max(total, 1))).tint(Theme.textMuted)
             button("Cancel") { exporter.cancel() }
@@ -602,7 +668,7 @@ struct ExportView: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(titles, id: \.self) { Text("· \($0)").feedText(.body) }
             }
-            button(JournalText.saveWithout(titles.count)) { exporter.start(skippingMissing: true) }
+            button(saveWithout(titles.count)) { exporter.start(skippingMissing: true) }
             button("Try again") { exporter.start() }
         case .stopped, .noSpace:
             button("Try again") { exporter.start() }

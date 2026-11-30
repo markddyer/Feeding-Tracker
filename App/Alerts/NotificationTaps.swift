@@ -48,6 +48,8 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
             await MainActor.run { NotificationTaps.shared.showFirst(first) }
         } else if identifier == JournalExporter.noticeID {
             await MainActor.run { NotificationTaps.shared.showExport() }
+        } else if identifier == JournalExporter.bookNoticeID {
+            await MainActor.run { NotificationTaps.shared.showBook() }
         } else if identifier == HelpNotice.babyID {
             // A danger sign said to Siri on a locked phone (doc 15, V6 B).
             await MainActor.run {
@@ -129,6 +131,22 @@ final class NotificationTaps {
     func takePendingExport() -> Bool {
         defer { pendingExport = false }
         return pendingExport
+    }
+
+    /// The keepsake book's notice (`docs/planning/19-keepsake-book.md`): the same steps as the
+    /// export's, opening the book's screen as it was left.
+    private(set) var pendingBook = false
+
+    func showBook() {
+        tappedSinceLeaving = true
+        pendingBook = true
+        exportRequests += 1
+    }
+
+    /// True once, when the keepsake book's notice was tapped.
+    func takePendingBook() -> Bool {
+        defer { pendingBook = false }
+        return pendingBook
     }
 
     /// Goes up by one for each Siri question (AI insights step 4): the app goes to Home once no

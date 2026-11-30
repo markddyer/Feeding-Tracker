@@ -128,7 +128,7 @@ struct ContentView: View {
         .onChange(of: journalReady, initial: true) {
             openTappedFirst()
             // The export's notice that started the app: the Journal opens its Export screen.
-            if journalReady, NotificationTaps.shared.pendingExport { tab = .journal }
+            if journalReady, NotificationTaps.shared.pendingExport || NotificationTaps.shared.pendingBook { tab = .journal }
         }
         // The export's notice: the Journal tab, which opens the Export screen as it was left.
         .onChange(of: NotificationTaps.shared.exportRequests) { if journalReady { tab = .journal } }
@@ -446,6 +446,12 @@ struct DevScreen: View {
             ShareCardPreview(id: UserDefaults.standard.string(forKey: "firstID") ?? "sample-first-smile", babyID: babyID)
         case "export":
             ExportView(babyID: babyID)
+        case "keepsake":
+            // With `-journal.bookTheme garden` (or `plain`, `stars`, `clouds`, `sea`).
+            KeepsakeBookView(babyID: babyID)
+        case "keepsakePage":
+            // One page of the book at full size, with `-keepsakePage 1` (0 is the front page).
+            KeepsakePagePreview(babyID: babyID, index: UserDefaults.standard.integer(forKey: "keepsakePage"))
         case "moveOut":
             NavigationStack { MoveOutScreen() }
         case "moveIn":
@@ -522,6 +528,28 @@ struct JournalDuoPreview: View {
             .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
         }
         .background(Theme.surface.ignoresSafeArea())
+    }
+}
+
+/// Feeding Dev only: one page of the keepsake book, shrunk to fit, in the chosen theme.
+struct KeepsakePagePreview: View {
+    let babyID: String
+    let index: Int
+
+    var body: some View {
+        let book = AppModel.shared.store.data.keepsakeBook(babyID: babyID)
+        let pages = KeepsakePaper.plan(book, maxPages: index + 1)
+        let files = MediaFiles.appGroup()
+        let page = pages.indices.contains(index) ? pages[index] : pages[0]
+        let images = Dictionary(page.photos.compactMap { photo -> (String, UIImage)? in
+            guard let files, let image = UIImage(contentsOfFile: files.hasFile(photo.id) && !AppModel.shared.isVideo(photo.id)
+                ? files.fileURL(photo.id).path : files.thumbnailURL(photo.id).path) else { return nil }
+            return (photo.id, image)
+        }, uniquingKeysWith: { a, _ in a })
+        PaperThumbnail { KeepsakePageView(book: book, page: page, theme: KeepsakeChoice().theme, images: images) }
+            .padding(12)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Color.gray.opacity(0.3).ignoresSafeArea())
     }
 }
 
