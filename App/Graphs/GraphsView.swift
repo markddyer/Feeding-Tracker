@@ -45,7 +45,9 @@ struct GraphsView: View {
             let rhythmTiles = RhythmTiles(days: Self.hidesRhythm ? [] : rhythm, zone: zone, dayHours: data.householdSettings.dayHours,
                                           open: open)
             let growthTile = GrowthTile(weights: weights(visible, babyID: babyID), entries: growthEntries(visible, babyID: babyID),
-                                        zone: zone, add: { addingGrowth = true },
+                                        zone: zone, birthDate: data.birthDate(babyID: babyID), chart: data.growthChart,
+                                        chooseChart: { chart in model.store.change { $0.setGrowthChart(chart, now: Date()) } },
+                                        add: { addingGrowth = true },
                                         open: { page = GraphPageRequest(kind: .weight, weightID: $0) })
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {

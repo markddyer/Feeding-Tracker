@@ -15,7 +15,7 @@
 
 - **A CSV file** (comma-separated values), UTF-8 with a byte order mark so Excel reads "·" and accents, lines ending CRLF. Numbers and Excel open it at once, on the phone or a computer.
 - **Named** "Baby, whole log to 28 Nov 2026.csv" (the baby's name, made safe and cut to 40 characters so the date always shows, or "Little Log" with none). The share sheet shows "The whole log, as a spreadsheet"; the name and the lines are made together, from one copy of the household taken when an app takes the file.
-- **Columns:** Date, Start, End, Minutes, Kind, Details, Formula ml, Expressed ml, Left breast min, Right breast min, Pumped ml, Weight kg, Length cm, Head cm, Note, Logged by, Done by.
+- **Columns:** Date, Start, End, Minutes, Kind, Details, Formula ml, Expressed ml, Left breast min, Right breast min, Pumped ml, Weight kg, Length cm, Head cm, Note, Logged by, Done by, and (since 30 Nov 2026, `18-feeds-per-kilo.md`) Made up ml at the end, so a sheet built on the first 17 still lines up. A bottle with both amounts reads "expressed milk 90 of 120 ml" in Details, and a milk column holds 0 for a bottle left whole.
 - **One line per entry, oldest first**, by its start. Every kind: Feed, Pumping, Sleep, Nappy, Growth, Medicine, First, Bath; a kind from a newer app version by its own name.
 - **Times** on the household's clock: Date "2026-11-27", Start and End "02:10". An End on a later day carries its date ("2026-11-28 05:40"). Minutes is the real time between them (a clock change makes it neither longer nor shorter). A feed or sleep still running has no End.
 - **A kind from a newer app version** keeps its own name, with "Details from a newer app version"; so does an entry whose details this version can't read.

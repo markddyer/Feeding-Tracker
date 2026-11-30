@@ -455,6 +455,12 @@ struct WatchPumpScreen: View {
 struct WatchAmountPicker: View {
     let title: String
     var noneTitle = "Done"
+    /// The most the crown goes to: 300 ml, or what was made up for "How much left?" (FP8).
+    var upTo = 300
+    /// "Save", or "Next" for a made-up amount before "Any left?".
+    var saveTitle = "Save"
+    /// What VoiceOver says for the soft button ("Done, with no amount"; "Back").
+    var noneSpoken: String?
     let done: (Int?) -> Void
     @State private var crown: Double
     @State private var saved = 0
@@ -463,11 +469,15 @@ struct WatchAmountPicker: View {
     @FocusState private var crownFocused: Bool
     @Environment(\.watchLook) private var look
 
-    init(title: String, start: Int, noneTitle: String = "Done", done: @escaping (Int?) -> Void) {
+    init(title: String, start: Int, noneTitle: String = "Done", upTo: Int = 300, saveTitle: String = "Save",
+         noneSpoken: String? = nil, done: @escaping (Int?) -> Void) {
         self.title = title
         self.noneTitle = noneTitle
+        self.noneSpoken = noneSpoken
+        self.upTo = max(5, upTo)
+        self.saveTitle = saveTitle
         self.done = done
-        _crown = State(initialValue: Double(min(300, max(5, (start / 5) * 5))))
+        _crown = State(initialValue: Double(min(max(5, upTo), max(5, (start / 5) * 5))))
     }
 
     private var ml: Int { Int(crown.rounded()) }
@@ -498,32 +508,32 @@ struct WatchAmountPicker: View {
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.primary, lineWidth: 2))
             .focusable()
             .focused($crownFocused)
-            .digitalCrownRotation($crown, from: 5, through: 300, by: 5, sensitivity: .low, isContinuous: false,
+            .digitalCrownRotation($crown, from: 5, through: Double(upTo), by: 5, sensitivity: .low, isContinuous: false,
                                   isHapticFeedbackEnabled: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
             .accessibilityValue("\(ml) millilitres")
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: crown = min(300, crown + 5)
+                case .increment: crown = min(Double(upTo), crown + 5)
                 case .decrement: crown = max(5, crown - 5)
                 @unknown default: break
                 }
             }
             HStack(spacing: 8) {
                 AmountStepButton(symbol: "minus", label: "5 millilitres less", enabled: ml > 5) { crown = max(5, crown - 5) }
-                AmountStepButton(symbol: "plus", label: "5 millilitres more", enabled: ml < 300) { crown = min(300, crown + 5) }
+                AmountStepButton(symbol: "plus", label: "5 millilitres more", enabled: ml < upTo) { crown = min(Double(upTo), crown + 5) }
             }
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 WatchBigButton(title: noneTitle, prominent: false, compact: true) { done(nil) }
                     .frame(maxWidth: 76)
-                    .accessibilityLabel("\(noneTitle), with no amount")
-                WatchBigButton(title: "Save", bottle: true, doubleTap: true, compact: true) {
+                    .accessibilityLabel(noneSpoken ?? "\(noneTitle), with no amount")
+                WatchBigButton(title: saveTitle, bottle: true, doubleTap: true, compact: true) {
                     saved += 1
                     done(ml)
                 }
-                .accessibilityLabel("Save \(ml) millilitres")
+                .accessibilityLabel(saveTitle == "Next" ? "\(ml) millilitres made up. Next" : "\(saveTitle) \(ml) millilitres")
             }
         }
         // Clear of the screen's rounded corners, as the pages are: 2 pt from the side, the

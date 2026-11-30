@@ -107,6 +107,13 @@ struct FinishFeedIntent: AppIntent, LiveActivityIntent {
     @Parameter(title: "Amount (ml)")
     var ml: Int?
 
+    /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8).
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
+    @Parameter(title: "Left (ml)")
+    var left: Int?
+
     static var parameterSummary: some ParameterSummary {
         Summary("Finish feed")
     }

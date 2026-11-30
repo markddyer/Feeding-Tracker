@@ -133,22 +133,53 @@ enum SiriAmount {
     /// 300 ml in three tries, gives nil: nothing is saved for it.
     /// An amount already given (from the Shortcuts app) is read back too (Codex review of doc 15, 5).
     static func ask(_ parameter: IntentParameter<Int?>, milk: MilkKind, baby: String, given: Int? = nil) async throws -> Int? {
+        try await ask(parameter, question: SiriText.howMuch(milk, baby: baby), readBack: { SiriText.isThatRight($0, milk) },
+                      fits: VoiceLog.isAmount, given: given)
+    }
+
+    /// Any amount question: asked, read back for a "yes", up to three tries and two noes.
+    static func ask(_ parameter: IntentParameter<Int?>, question: String, readBack: (Int) -> String, fits: (Int) -> Bool,
+                    given: Int? = nil) async throws -> Int? {
         var noes = 0
-        if let given, VoiceLog.isAmount(given) {
-            if try await parameter.requestConfirmation(for: given, dialog: IntentDialog(stringLiteral: SiriText.isThatRight(given, milk))) {
+        if let given, fits(given) {
+            if try await parameter.requestConfirmation(for: given, dialog: IntentDialog(stringLiteral: readBack(given))) {
                 return given
             }
             noes += 1
         }
         for _ in 0..<3 {
-            let said = try await parameter.requestValue(IntentDialog(stringLiteral: SiriText.howMuch(milk, baby: baby)))
-            guard VoiceLog.isAmount(said) else { continue }
-            if try await parameter.requestConfirmation(for: said, dialog: IntentDialog(stringLiteral: SiriText.isThatRight(said, milk))) {
+            let said = try await parameter.requestValue(IntentDialog(stringLiteral: question))
+            guard fits(said) else { continue }
+            if try await parameter.requestConfirmation(for: said, dialog: IntentDialog(stringLiteral: readBack(said))) {
                 return said
             }
             noes += 1
             if noes == 2 { return nil }
         }
         return nil
+    }
+}
+
+/// A bottle's two amounts by voice (`docs/planning/18-feeds-per-kilo.md`, FP8 B; Codex review of
+/// the plan, 8): "How much did you make up?", read back; "Was it all gone?"; and on a no, "How much
+/// was left?", read back. Their own parameters, so a saved Shortcut's `ml` keeps meaning the amount
+/// taken. Nil when either amount isn't confirmed: nothing is saved for the bottle, and the app's
+/// panel asks both (the two are always saved together, as on the phone and the watch).
+enum SiriAmounts {
+    /// `givenMadeUp` and `givenLeft`: amounts a Shortcut filled in, read back for a "yes" like any other.
+    static func ask(madeUp: IntentParameter<Int?>, left: IntentParameter<Int?>, milk: MilkKind,
+                    givenMadeUp: Int? = nil, givenLeft: Int? = nil) async throws -> (madeUp: Int, left: Int)? {
+        // The made-up amount on the wheels' range, 5 to 300 ml, as everywhere else.
+        guard let made = try await SiriAmount.ask(madeUp, question: SiriText.howMuchMadeUp(milk),
+                                                  readBack: { SiriText.madeUpIsThatRight($0, milk) },
+                                                  fits: VoiceLog.isAmount, given: givenMadeUp) else { return nil }
+        if givenLeft == nil,
+           try await madeUp.requestConfirmation(for: made, dialog: IntentDialog(stringLiteral: SiriText.wasItAllGone)) {
+            return (made, 0)
+        }
+        guard let rest = try await SiriAmount.ask(left, question: SiriText.howMuchLeft, readBack: { SiriText.leftIsThatRight($0) },
+                                                  fits: { BottleAmounts.taken(madeUp: made, left: $0) != nil },
+                                                  given: givenLeft) else { return nil }
+        return (made, rest)
     }
 }

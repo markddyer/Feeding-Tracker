@@ -33,3 +33,7 @@ Package.resolved
 
 # Your Apple team ID (see Config/Local.xcconfig.example)
 Config/Local.xcconfig
+
+# Data and quotes that may not be published (docs/planning/18-feeds-per-kilo.md, FP10):
+# the WHO growth data and the feed guides. Built into the household's own builds only.
+Private/

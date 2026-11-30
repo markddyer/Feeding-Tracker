@@ -39,6 +39,10 @@ public enum WatchAction: Codable, Hashable, Sendable {
     case addSide(feedID: String, side: BreastSide)
     /// A bottle's amount.
     case amount(feedID: String, bottleID: String, ml: Int)
+    /// A bottle's made-up amount and what was left, together (`18-feeds-per-kilo.md`, FP5, FP8;
+    /// Codex review of the plan, 6 and 7): only onto a bottle still waiting for its amount, so a
+    /// late tap never replaces a newer answer. Sent only to a phone that lists `bottleAmounts`.
+    case amounts(feedID: String, bottleID: String, madeUp: Int, left: Int)
     /// "Just finished": a feed from `minutesAgo` before the tap until the tap.
     case justFinished(feedID: String, minutesAgo: Int)
     /// "Earlier": a feed from `start`, for 20 minutes or until the tap (the phone's default).
@@ -102,7 +106,7 @@ public struct WatchActionRequest: Codable, Hashable, Sendable, Identifiable {
         case .pooDetails(let id, _, _):
             id
         case .addBottle(let id, _, _, _), .addSide(let id, _), .amount(let id, _, _), .justFinished(let id, _),
-             .earlierFeed(let id, _):
+             .earlierFeed(let id, _), .amounts(let id, _, _, _):
             id
         case .claimNight(let night), .askNight(let night), .declineAsk(let night, _), .withdrawAsk(let night, _),
              .bothPhones(let night), .undoTake(let night, _):
@@ -183,9 +187,13 @@ public enum WatchCapability {
     public static let tonight = "tonight"
     /// Step 3: Woke up's Undo, Earlier and "who got up", and Undo of Finish.
     public static let ends = "ends"
+    /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8). A watch whose
+    /// phone doesn't list it keeps asking only the amount taken, so no tap is lost.
+    public static let bottleAmounts = "bottleAmounts"
 
     /// Everything this version understands.
-    public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends]
+    public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends,
+                             bottleAmounts]
 }
 
 extension WatchActionRequest {
@@ -200,6 +208,7 @@ extension WatchActionRequest {
         case .doneBy: WatchCapability.doneBy
         case .undo: WatchCapability.undo
         case .addBottle, .addSide, .amount, .justFinished, .earlierFeed: WatchCapability.feedExtras
+        case .amounts: WatchCapability.bottleAmounts
         case .claimNight, .askNight, .declineAsk, .withdrawAsk, .bothPhones, .undoTake: WatchCapability.tonight
         case .gotUp, .undoWake, .wokeEarlier, .undoFinish, .refinish: WatchCapability.ends
         }
@@ -307,8 +316,24 @@ extension HouseholdData {
                   let bottle = feed.payload?.feed?.bottles.first(where: { $0.id == bottleID }) else { return .refused }
             let ml = min(300, max(5, ml))
             guard bottle.ml != ml else { return .unchanged }
+            // A taken-only tap never overwrites a bottle that has its two amounts since (Codex
+            // review of `18-feeds-per-kilo.md`, 7).
+            guard bottle.madeUpML == nil else { return .refused }
             outcome = editFeedDetails(id, by: me, now: max(at, feed.event.startedAt)) { details in
                 if let index = details.bottles.firstIndex(where: { $0.id == bottleID }) { details.bottles[index].ml = ml }
+            }
+        case .amounts(let id, let bottleID, let madeUp, let left):
+            guard let feed = events[id]?.snapshot, feed.event.isLiveFeed, feed.event.deletedAt == nil,
+                  let bottle = feed.payload?.feed?.bottles.first(where: { $0.id == bottleID }),
+                  BottleAmounts.taken(madeUp: madeUp, left: left) != nil else { return .refused }
+            if bottle.madeUpML == madeUp, bottle.leftML == left { return .unchanged }
+            // A running feed never gets them, so an older build can always finish it (Codex review
+            // of the plan, 2): the watch's Finish, sent another way, may not be here yet.
+            guard feed.event.endedAt != nil else { return .waiting }
+            // Only onto a bottle still waiting for its amount taken.
+            guard bottle.ml == nil else { return .refused }
+            outcome = editFeedDetails(id, by: me, now: max(at, feed.event.startedAt)) {
+                $0.setAmounts(bottleID: bottleID, madeUp: madeUp, left: left)
             }
         case .justFinished(let id, let minutesAgo):
             guard events[id] == nil else { return .unchanged }
@@ -538,6 +563,15 @@ extension WatchState {
             state.changeFinished(id) { feed in
                 if let index = feed.details.bottles.firstIndex(where: { $0.id == bottleID }) { feed.details.bottles[index].ml = ml }
             }
+        case .amounts(let id, let bottleID, let madeUp, let left):
+            func set(_ bottles: inout [Bottle]) {
+                if let index = bottles.firstIndex(where: { $0.id == bottleID }), let taken = BottleAmounts.taken(madeUp: madeUp, left: left) {
+                    bottles[index].madeUpML = madeUp
+                    bottles[index].ml = taken
+                }
+            }
+            if state.running?.id == id { set(&state.running!.bottles) }
+            state.changeFinished(id) { feed in set(&feed.details.bottles) }
         case .justFinished(let id, let minutesAgo):
             state.showPastFeed(id, from: request.at.addingTimeInterval(-Double(minutesAgo) * 60), to: request.at)
         case .earlierFeed(let id, let start):

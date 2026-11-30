@@ -122,8 +122,8 @@ struct WatchWindowTrack: View {
 
 /// The watch face's "Last feed" colours (Parent A's choices A and A, 29 Nov 2026,
 /// `designs/watch-face-colours-20261129/round1.html` in the gstack design folder), drawn Apple's
-/// way: the whole band from the feed to the backup alarm always shows, blending from part to part,
-/// with a dot at now. Bright forms of the bar's three meanings: sky blue for the wait, coral for
+/// way: the whole band from the feed to the backup alarm always shows, its parts split by sharp
+/// edges and a thin gap (Parent A, 30 Nov 2026), with a dot at now. Bright forms of the bar's three meanings: sky blue for the wait, coral for
 /// the feeding window, hot terracotta up to the backup alarm; no green and no red (`DESIGN.md`,
 /// "Window bar"). At night the same colours at 80%, not the app's night colours: the watch dims
 /// its face by itself. Full-colour faces only; a tinted face keeps the face's own colour.
@@ -142,18 +142,25 @@ enum WatchFaceColours {
                      blue: Double(hex & 0xFF) / 255 * k)
     }
 
-    /// The band's colours from the feed (0) to its end (1): each part in its colour, blending into
-    /// the next over a short stretch either side of their edge (at most a third of the part).
-    static func gradient(_ steps: WindowSteps, look: Look) -> Gradient {
+    /// The ring's and the corner's colours from the feed (0) to the band's end (1): each part in
+    /// its colour with sharp edges, and a thin gap in the face's black between parts, so the three
+    /// parts read apart as they did before (Parent A, 30 Nov 2026: the blend of 29 Nov ran them
+    /// together). `gap` is a share of the whole band.
+    static func gradient(_ steps: WindowSteps, look: Look, gap: Double = 0.014) -> Gradient {
         let parts = steps.parts
         guard let total = parts.last?.to, total > 0 else { return Gradient(colors: [colour(.window, look: look)]) }
         var stops: [Gradient.Stop] = []
-        for part in parts {
+        for (index, part) in parts.enumerated() {
             let from = part.from / total, to = part.to / total
-            let blend = min(0.06, (to - from) / 3)
+            // Half a gap off each inner end, never more than a quarter of the part.
+            let trim = min(gap / 2, (to - from) / 4)
+            let start = index == 0 ? 0 : from + trim
+            let end = index == parts.count - 1 ? 1 : to - trim
             let colour = colour(part.kind, look: look)
-            stops.append(.init(color: colour, location: part.from == 0 ? 0 : from + blend))
-            stops.append(.init(color: colour, location: part.to >= total ? 1 : to - blend))
+            if index > 0 { stops.append(.init(color: .black, location: start)) }
+            stops.append(.init(color: colour, location: start))
+            stops.append(.init(color: colour, location: end))
+            if index < parts.count - 1 { stops.append(.init(color: .black, location: end)) }
         }
         return Gradient(stops: stops)
     }
@@ -170,8 +177,10 @@ enum WatchFaceColours {
     }
 }
 
-/// The big watch face piece's band (`WatchFaceColours`): the whole band in its blended colours,
-/// and a dot at now, edged in black so it shows on every colour.
+/// The big watch face piece's band (`WatchFaceColours`): the whole band in its three parts, 2 pt
+/// apart with the bar's shapes (round outer ends, small inner corners; a short part never narrower
+/// than the bar allows), each in its bright colour, and a dot at now, edged in black so it shows
+/// on every colour.
 struct WatchFaceBand: View {
     let steps: WindowSteps
     let look: Look
@@ -181,12 +190,21 @@ struct WatchFaceBand: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let dot = height + 6
-            let x = min(max(width * WatchWindowTrack.ringProgress(steps), dot / 2), width - dot / 2)
+            let frames = steps.frames(width: width, gap: WatchWindowTrack.gap, minimum: WatchWindowTrack.minimumPart)
+            let nowX = steps.nowX(width: width, gap: WatchWindowTrack.gap, minimum: WatchWindowTrack.minimumPart)
+            let x = min(max(nowX, dot / 2), width - dot / 2)
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(LinearGradient(gradient: WatchFaceColours.gradient(steps, look: look),
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(height: height)
+                ForEach(Array(frames.enumerated()), id: \.element.part.kind) { index, frame in
+                    let first = index == 0, last = index == frames.count - 1
+                    let outer = height / 2, inner = min(3, height / 3)
+                    UnevenRoundedRectangle(topLeadingRadius: first ? outer : inner,
+                                           bottomLeadingRadius: first ? outer : inner,
+                                           bottomTrailingRadius: last ? outer : inner,
+                                           topTrailingRadius: last ? outer : inner)
+                        .fill(WatchFaceColours.colour(frame.part.kind, look: look))
+                        .frame(width: frame.width, height: height)
+                        .offset(x: frame.x)
+                }
                 Circle()
                     .fill(WatchFaceColours.now(steps, look: look))
                     .frame(width: dot, height: dot)

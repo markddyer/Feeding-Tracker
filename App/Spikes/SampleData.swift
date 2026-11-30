@@ -35,7 +35,7 @@ enum SampleData {
         store.change { data in
             data.put(PlainRecord(type: .baby, name: "sample-baby", modifiedAt: now,
                                  payload: try? PayloadCoder.encode(BabyPayload(name: "Baby",
-                                                                               birthDate: PlainDate(now, in: .current).adding(days: -12)))))
+                                                                               birthDate: PlainDate(now, in: .current).adding(days: -Self.babyAgeDays)))))
             data.put(PlainRecord(type: .member, name: me.rawValue, modifiedAt: now,
                                  payload: try? PayloadCoder.encode(MemberPayload(displayName: "Alex", colour: "sunflower"))))
             data.put(PlainRecord(type: .member, name: other.rawValue, modifiedAt: now,
@@ -115,6 +115,10 @@ enum SampleData {
                 data.updateHouseholdSettings(by: me, now: now) { $0.window.alertsEnabled = false }
             default: break
             }
+            // `-sampleGrowthChart girls` (or `boys`, `off`): the growth chart's lines (`18-feeds-per-kilo.md`, FP1 C).
+            if let chart = defaults.string(forKey: "sampleGrowthChart").flatMap(GrowthChart.init(rawValue:)) {
+                data.setGrowthChart(chart, now: now)
+            }
             switch defaults.string(forKey: "sampleBreastfeeder") {
             case "other": data.setBreastfeeder(.member(other), now: now)
             case "me": data.setBreastfeeder(.member(me), now: now)
@@ -170,10 +174,10 @@ enum SampleData {
                                 BreastSegment(side: .left, durationSeconds: 540 + dayBack * 60),
                                 BreastSegment(side: .right, durationSeconds: 420 + (dayBack % 2) * 180)]))
                         case 1:
-                            feed(hoursAgo: hoursAgo, by: who, FeedDetails(bottles: [Bottle(milk: .formula, ml: 60 + 10 * (dayBack % 3))]))
+                            feed(hoursAgo: hoursAgo, by: who, FeedDetails(bottles: [Self.sampleBottle(.formula, ml: 60 + 10 * (dayBack % 3), k: k)]))
                         default:
                             feed(hoursAgo: hoursAgo, by: who, FeedDetails(breast: [BreastSegment(side: .right, durationSeconds: 360)],
-                                                                          bottles: [Bottle(milk: .expressed, ml: 40 + 10 * (dayBack % 2))]))
+                                                                          bottles: [Self.sampleBottle(.expressed, ml: 40 + 10 * (dayBack % 2), k: k)]))
                         }
                     }
                     care(dayBack: dayBack)
@@ -231,6 +235,8 @@ enum SampleData {
                         data.setPassageCheck(id, checkedOn: today, by: other, now: now)
                     }
                 }
+                // And the feed guides beside "Bottles through the day" (FP3), when the build has them.
+                for guide in FeedGuides.all { data.setPassageCheck(guide.id, checkedOn: today, by: other, now: now) }
             }
         }
         if defaults.bool(forKey: "sampleFirsts") {
@@ -273,6 +279,20 @@ enum SampleData {
                 }
             }
         }
+    }
+
+    /// The made-up baby's age in days: 12, or `-sampleBabyAge <days>` (the feed guides' ages, FP3).
+    static var babyAgeDays: Int {
+        let days = UserDefaults.standard.integer(forKey: "sampleBabyAge")
+        return days > 0 ? days : 12
+    }
+
+    /// A made-up week's bottle. With `-sampleMadeUp YES` (`18-feeds-per-kilo.md`, FP5) it has a
+    /// made-up amount too: the expressed ones all gone, the formula ones with 20 ml left.
+    static func sampleBottle(_ milk: MilkKind, ml: Int, k: Int) -> Bottle {
+        guard UserDefaults.standard.bool(forKey: "sampleMadeUp") else { return Bottle(milk: milk, ml: ml) }
+        let left = k % 3 == 1 ? 20 : 0
+        return Bottle(milk: milk, ml: ml, madeUpML: ml + left)
     }
 
     /// `-sampleFirsts YES`: the baby born nine weeks ago, and four made-up firsts for the Journal:

@@ -38,7 +38,8 @@ struct PassagesListView: View {
                     .accessibilityElement(children: .combine)
                 }
             } header: {
-                Text(waiting.isEmpty ? "All checked" : "\(waiting.count) to check")
+                let guides = FeedGuides.needingCheck(data.passageChecks, today: today)
+                Text(waiting.isEmpty && guides == 0 ? "All checked" : "\(waiting.count + guides) to check")
                     .feedText(.label)
                     .foregroundStyle(Theme.textMuted)
             } footer: {
@@ -49,6 +50,33 @@ struct PassagesListView: View {
                 .foregroundStyle(Theme.textMuted)
             }
             .listRowBackground(Theme.surface)
+            // The feed guides beside "Bottles through the day" (`18-feeds-per-kilo.md`, FP3 A):
+            // ticked here with the same shared records, never shown to the AI.
+            if !FeedGuides.all.isEmpty {
+                Section {
+                    ForEach(FeedGuides.all) { guide in
+                        NavigationLink {
+                            FeedGuideCheckView(guide: guide)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(guide.pageTitle)
+                                    Text(guide.publisher).feedText(.subheadline).foregroundStyle(Theme.textMuted)
+                                }
+                                Spacer(minLength: 8)
+                                CheckState(checked: FeedGuides.isTicked(guide, checks: data.passageChecks, today: today))
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: {
+                    Text("Other sources").feedText(.label).foregroundStyle(Theme.textMuted)
+                } footer: {
+                    Text("Shown under \"Bottles through the day\" beside the bottles per kilo, once checked against their page, and again every \(NHSPassages.checkEveryDays) days. Never shown to the AI.")
+                        .foregroundStyle(Theme.textMuted)
+                }
+                .listRowBackground(Theme.surface)
+            }
         }
         .scrollContentBackground(.hidden)
         .foregroundStyle(Theme.text)
@@ -131,7 +159,7 @@ struct PassageCheckView: View {
 }
 
 /// A tick or an empty circle, with its word, in muted text (no green: green means pumping).
-private struct CheckState: View {
+struct CheckState: View {
     let checked: Bool
 
     var body: some View {

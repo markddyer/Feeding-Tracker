@@ -145,13 +145,17 @@ struct RhythmRow: View {
 }
 
 /// The baby's own weights over time, with Add (the users' choice K). Kilograms, with pounds and
-/// ounces beside (N). Never a centile curve or a "normal" band. A tap opens the weight page, on
-/// the weight tapped.
+/// ounces beside (N). Since 29 Nov 2026 the growth chart's lines may sit behind them, each named
+/// at its end (`18-feeds-per-kilo.md`, FP1 C, FP7 A; names on the tile too since 30 Nov 2026);
+/// never a "normal" band or words about where a weight sits. A tap opens the weight page, on the weight tapped.
 struct GrowthTile: View {
     let weights: [WeightEntry]
     /// Every growth entry, oldest first, for the latest length and head.
     let entries: [EventSnapshot]
     let zone: TimeZone
+    var birthDate: PlainDate?
+    var chart: GrowthChart?
+    var chooseChart: (GrowthChart) -> Void = { _ in }
     let add: () -> Void
     let open: (String?) -> Void
 
@@ -166,8 +170,16 @@ struct GrowthTile: View {
             if let last = weights.last {
                 Text(CareText.weight(last.grams)).feedText(.total).lineLimit(1).minimumScaleFactor(0.7)
                 Text("on \(RhythmText.date(last.at, in: zone))").feedText(.small).foregroundStyle(Theme.textMuted)
-                if weights.count > 1 {
+                if let lines = GrowthLinesModel(weights: weights, birthDate: birthDate, chart: chart, zone: zone) {
+                    // Each line named at its end, as on the page (Parent A, 30 Nov 2026: unnamed,
+                    // the tile's lines said nothing), a little taller so the names have room.
+                    GrowthLinesChart(model: lines, height: 200, named: true) { open($0) }
+                    Text(GrowthText.tileAbout(lines.chart)).feedText(.small).foregroundStyle(Theme.textMuted)
+                } else if weights.count > 1 {
                     WeightChart(weights: weights, zone: zone) { open($0) }
+                }
+                if chart == nil, birthDate != nil, GrowthData.isAvailable {
+                    GrowthChartQuestion(choose: chooseChart)
                 }
             } else {
                 Text("No weight logged yet.")

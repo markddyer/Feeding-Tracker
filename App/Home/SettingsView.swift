@@ -154,8 +154,10 @@ struct SettingsView: View {
     @ViewBuilder
     private var aboutSection: some View {
         let data = model.store.data
-        let toCheck = NHSPassages.needsChecking(data.passageChecks,
-                                                today: PlainDate(Date(), in: data.householdSettings.timeZone)).count
+        let today = PlainDate(Date(), in: data.householdSettings.timeZone)
+        // The feed guides count too (outside review of `18-feeds-per-kilo.md`, 9).
+        let toCheck = NHSPassages.needsChecking(data.passageChecks, today: today).count
+            + FeedGuides.needingCheck(data.passageChecks, today: today)
         Section {
             Text("Records feeds; not medical advice. If you're worried, contact your midwife, health visitor or GP, or call NHS 111. In an emergency, call 999.")
                 .feedText(.subheadline)
@@ -259,6 +261,20 @@ struct SettingsView: View {
                 }
             }
             .foregroundStyle(Theme.text)
+            // The growth chart's lines on the weight graph (`18-feeds-per-kilo.md`, FP1 C): girls,
+            // boys, or none. Only in a build with the WHO data (FP10).
+            if GrowthData.isAvailable {
+                Picker("Growth chart", selection: Binding<GrowthChart?> {
+                    data.growthChart
+                } set: { chart in
+                    if let chart { model.store.change { $0.setGrowthChart(chart, now: Date()) } }
+                }) {
+                    if data.growthChart == nil { Text("Not chosen").tag(GrowthChart?.none) }
+                    ForEach(GrowthChart.allCases, id: \.self) { Text(GrowthText.choice($0)).tag(GrowthChart?.some($0)) }
+                }
+                .tint(Theme.textMuted)
+                .accessibilityIdentifier("growthChartSetting")
+            }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Photo allowance")

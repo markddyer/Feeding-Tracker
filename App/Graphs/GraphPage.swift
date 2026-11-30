@@ -282,11 +282,21 @@ struct GraphPage: View {
     private func weightPage(_ facts: PageFacts, now: Date) -> some View {
         let selected = pickedWeight ?? request.weightID
         if let latest = facts.weights.last {
+            let data = AppModel.shared.store.data
+            let babyID = AppModel.shared.baby?.name ?? ""
+            let birthDate = data.birthDate(babyID: babyID)
             Tile {
-                if facts.weights.count > 1 {
+                // The growth chart's lines, named at their ends (`18-feeds-per-kilo.md`, FP1 C, FP7 A).
+                if let lines = GrowthLinesModel(weights: facts.weights, birthDate: birthDate, chart: data.growthChart, zone: facts.zone) {
+                    GrowthLinesChart(model: lines, selected: selected, height: 260, named: true) { pickedWeight = $0 }
+                    Text(GrowthText.pageAbout(lines.chart)).feedText(.small).foregroundStyle(Theme.textMuted)
+                } else if facts.weights.count > 1 {
                     WeightChart(weights: facts.weights, zone: facts.zone, selected: selected, height: 200) { pickedWeight = $0 }
                 } else {
                     Text(CareText.weight(latest.grams)).feedText(.total)
+                }
+                if data.growthChart == nil, birthDate != nil, GrowthData.isAvailable {
+                    GrowthChartQuestion { chart in AppModel.shared.store.change { $0.setGrowthChart(chart, now: Date()) } }
                 }
             }
             FlowLayout(spacing: 6) {

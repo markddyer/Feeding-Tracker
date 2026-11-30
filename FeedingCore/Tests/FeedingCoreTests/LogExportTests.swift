@@ -12,7 +12,7 @@ struct LogExportTests {
         let text = logExportCSV(events, babyID: baby, timeZone: zone, names: names, doneBy: { doneBy[$0] })
         #expect(text.hasSuffix("\r\n"))
         let rows = Self.parse(text)
-        #expect(rows.allSatisfy { $0.count == 17 }, "every line has the 17 columns")
+        #expect(rows.allSatisfy { $0.count == 18 }, "every line has the 18 columns")
         return rows
     }
 
@@ -68,7 +68,23 @@ struct LogExportTests {
                        doneBy: ["f1": parentA])
         #expect(rows.count == 2)
         #expect(rows[1] == ["2026-11-27", "02:10", "02:35", "25", "Feed", "Left, right; formula 60 ml; expressed milk",
-                            "60", "", "10", "8", "", "", "", "", "Sleepy, then hungry", "Alex", "Sam"])
+                            "60", "", "10", "8", "", "", "", "", "Sleepy, then hungry", "Alex", "Sam", ""])
+    }
+
+    /// A bottle's made-up amount (`18-feeds-per-kilo.md`, FP5): "90 of 120 ml" in Details, the
+    /// amounts taken in the milk columns, 0 kept as 0, and the made-up total in the last column.
+    @Test func madeUpAmountsAreKeptWithTheirBottles() {
+        let feed = EventPayload(feed: FeedDetails(bottles: [Bottle(milk: .expressed, ml: 90, madeUpML: 120),
+                                                            Bottle(milk: .formula, ml: 0, madeUpML: 60),
+                                                            Bottle(milk: .expressed, ml: nil, madeUpML: 100),
+                                                            Bottle(milk: .expressed, ml: 30)]))
+        let rows = csv([event(at(2026, 11, 29, 4), .feed, end: at(2026, 11, 29, 4, 30), payload: feed)])
+        #expect(column(rows, "Details", row: 1)
+                == "Expressed milk 90 of 120 ml; formula 0 of 60 ml; expressed milk, 100 ml made up; expressed milk 30 ml")
+        #expect(column(rows, "Formula ml", row: 1) == "0")
+        #expect(column(rows, "Expressed ml", row: 1) == "120")
+        #expect(column(rows, "Made up ml", row: 1) == "280")
+        #expect(logExportColumns.last == "Made up ml", "added at the end, so the first 17 columns stay where they were")
     }
 
     @Test func linesAreOldestFirstAndLeaveOutDeletedEntriesAndOtherBabies() {

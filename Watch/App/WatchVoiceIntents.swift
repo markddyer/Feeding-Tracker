@@ -76,6 +76,13 @@ struct WatchFinishFeedIntent: AppIntent {
     @Parameter(title: "Amount (ml)")
     var ml: Int?
 
+    /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8).
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
+    @Parameter(title: "Left (ml)")
+    var left: Int?
+
     init() {}
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -94,6 +101,13 @@ struct WatchAddBottleIntent: AppIntent {
 
     @Parameter(title: "Amount (ml)")
     var ml: Int?
+
+    /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8).
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
+    @Parameter(title: "Left (ml)")
+    var left: Int?
 
     init() {}
 
@@ -234,16 +248,34 @@ enum WatchVoice {
 
     /// A bottle's amount, read back, sent after `after` and only while the phone's last word has
     /// it empty (Codex review of doc 15, 2). Returns the tap, or a note for Siri's reply.
-    private static func sendAmount(_ parameter: IntentParameter<Int?>, feedID: String, bottleID: String, milk: MilkKind,
-                                   state: WatchState, after: String, given: Int? = nil) async throws -> (tap: String?, note: String?, ml: Int?) {
+    private static func sendAmount(_ parameter: IntentParameter<Int?>, madeUp: IntentParameter<Int?>, left: IntentParameter<Int?>,
+                                   feedID: String, bottleID: String, milk: MilkKind,
+                                   state: WatchState, after: String, given: Int? = nil, givenMadeUp: Int? = nil,
+                                   givenLeft: Int? = nil) async throws -> (tap: String?, note: String?, ml: Int?) {
+        func saved() -> Int? {
+            let latest = link.shown
+            let bottles = (latest?.running?.id == feedID ? latest?.running?.bottles : nil)
+                ?? latest?.recentFeeds?.first(where: { $0.id == feedID })?.details.bottles
+                ?? (latest?.lastFeed?.id == feedID ? latest?.lastFeed?.details.bottles : nil) ?? []
+            return bottles.first(where: { $0.id == bottleID })?.ml
+        }
+        // Made up, then all gone or how much left (FP8), with a phone that takes both; a saved
+        // Shortcut's `ml`, or an older phone, keeps the one question (Codex review of the plan, 6, 8).
+        if given == nil || givenMadeUp != nil, state.understands(WatchCapability.bottleAmounts) {
+            let leftGiven = givenLeft ?? givenMadeUp.flatMap { made in given.map { made - $0 } }
+            guard let pair = try await SiriAmounts.ask(madeUp: madeUp, left: left, milk: milk, givenMadeUp: givenMadeUp,
+                                                       givenLeft: leftGiven) else {
+                return (nil, SiriText.amountNotSaved, nil)
+            }
+            if let ml = saved() { return (nil, SiriText.amountAlreadySaved(ml, milk), nil) }
+            link.rememberAmount(pair.madeUp, milk: milk)
+            let tap = link.send(.amounts(feedID: feedID, bottleID: bottleID, madeUp: pair.madeUp, left: pair.left), after: after)
+            return (tap, nil, pair.madeUp - pair.left)
+        }
         guard let ml = try await SiriAmount.ask(parameter, milk: milk, baby: baby(state), given: given) else {
             return (nil, SiriText.amountNotSaved, nil)
         }
-        let latest = link.shown
-        let bottles = (latest?.running?.id == feedID ? latest?.running?.bottles : nil)
-            ?? latest?.recentFeeds?.first(where: { $0.id == feedID })?.details.bottles
-            ?? (latest?.lastFeed?.id == feedID ? latest?.lastFeed?.details.bottles : nil) ?? []
-        if let saved = bottles.first(where: { $0.id == bottleID })?.ml { return (nil, SiriText.amountAlreadySaved(saved, milk), nil) }
+        if let saved = saved() { return (nil, SiriText.amountAlreadySaved(saved, milk), nil) }
         link.rememberAmount(ml, milk: milk)
         return (link.send(.amount(feedID: feedID, bottleID: bottleID, ml: ml), after: after), nil, ml)
     }
@@ -290,7 +322,7 @@ enum WatchVoice {
             for question in VoiceLog.questions(for: details, bottleOnly: bottleOnly) {
                 switch question {
                 case .amount(let bottleID, let milk):
-                    let sent = try await sendAmount(intent.$ml, feedID: running.id, bottleID: bottleID, milk: milk,
+                    let sent = try await sendAmount(intent.$ml, madeUp: intent.$madeUp, left: intent.$left, feedID: running.id, bottleID: bottleID, milk: milk,
                                                     state: state, after: taps.last!)
                     if let tap = sent.tap {
                         taps.append(tap)
@@ -312,7 +344,7 @@ enum WatchVoice {
                     taps.append(link.send(.addBottle(feedID: running.id, bottleID: bottle.id, milk: milk, ml: nil),
                                           after: taps.last!))
                     details.bottles.append(bottle)
-                    let sent = try await sendAmount(intent.$ml, feedID: running.id, bottleID: bottle.id, milk: milk,
+                    let sent = try await sendAmount(intent.$ml, madeUp: intent.$madeUp, left: intent.$left, feedID: running.id, bottleID: bottle.id, milk: milk,
                                                     state: state, after: taps.last!)
                     if let tap = sent.tap {
                         taps.append(tap)
@@ -357,8 +389,9 @@ enum WatchVoice {
             var ml: Int?
             if finished {
                 do {
-                    let sent = try await sendAmount(intent.$ml, feedID: id, bottleID: bottleID, milk: milk, state: state,
-                                                    after: taps[0], given: intent.ml)
+                    let sent = try await sendAmount(intent.$ml, madeUp: intent.$madeUp, left: intent.$left, feedID: id, bottleID: bottleID, milk: milk, state: state,
+                                                    after: taps[0], given: intent.ml,
+                                                    givenMadeUp: intent.madeUp, givenLeft: intent.left)
                     if let tap = sent.tap {
                         taps.append(tap)
                         ml = sent.ml

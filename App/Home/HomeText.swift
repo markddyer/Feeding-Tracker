@@ -126,12 +126,35 @@ enum HomeText {
         return ChipFact(mark: mark, text: sideMinutes(seconds), spoken: "\(mark.spoken), \(spokenTime)")
     }
 
-    /// A bottle: its amount ("30 ml"), or its kind ("Formula") until the amount is known.
+    /// A bottle: its amount ("30 ml", or "90 of 120 ml" with the made-up amount, FP5 of
+    /// `18-feeds-per-kilo.md`), or its kind ("Formula") until the amount is known.
     static func bottleChip(_ bottle: Bottle, detailed: Bool = false) -> ChipFact {
         let spokenKind = bottle.milk == .formula ? "Formula bottle" : "Expressed milk bottle"
         let kind = milkName(bottle.milk, short: true)
-        guard let ml = bottle.ml else { return ChipFact(mark: .bottle, text: kind, spoken: spokenKind) }
-        return ChipFact(mark: .bottle, text: detailed ? "\(kind) \(ml) ml" : "\(ml) ml", spoken: "\(spokenKind), \(ml) ml")
+        guard let amount = bottleAmount(bottle) else { return ChipFact(mark: .bottle, text: kind, spoken: spokenKind) }
+        return ChipFact(mark: .bottle, text: detailed ? "\(kind) \(amount)" : amount,
+                        spoken: "\(spokenKind), \(spokenBottleAmount(bottle) ?? amount)")
+    }
+
+    /// A bottle's amounts in words: "90 of 120 ml" (taken of made up), "90 ml", "120 ml made up"
+    /// (made up, taken not asked yet), or nil with neither.
+    static func bottleAmount(_ bottle: Bottle) -> String? {
+        switch (bottle.ml, bottle.madeUpML) {
+        case let (taken?, madeUp?): "\(taken) of \(madeUp) ml"
+        case let (taken?, nil): "\(taken) ml"
+        case let (nil, madeUp?): "\(madeUp) ml made up"
+        case (nil, nil): nil
+        }
+    }
+
+    /// The same for VoiceOver: "90 millilitres taken of 120 made up".
+    static func spokenBottleAmount(_ bottle: Bottle) -> String? {
+        switch (bottle.ml, bottle.madeUpML) {
+        case let (taken?, madeUp?): "\(taken) ml taken of \(madeUp) made up"
+        case let (taken?, nil): "\(taken) ml"
+        case let (nil, madeUp?): "\(madeUp) ml made up"
+        case (nil, nil): nil
+        }
     }
 
     /// A day heading in History: "Today", "Yesterday", or the date ("Thursday 12 November" in

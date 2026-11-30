@@ -14,16 +14,20 @@ final class AmountWheelFlowTests: XCTestCase {
         return app
     }
 
-    /// After a bottle feed: the wheel starts at the last formula amount (30 ml in the made-up
-    /// day), turning it saves nothing, and Save saves the amount on the wheel.
+    /// After a bottle feed: the wheel asks how much was made up (`18-feeds-per-kilo.md`, FP5) and
+    /// starts at the last amount (30 ml in the made-up day); turning it saves nothing; Next, then
+    /// "All gone", saves the amount on the wheel as taken.
     func testTheWheelSavesTheAmountShown() {
         let app = launch(["-setup.feedingStyle", "bottleOnly", "-sampleFeedInProgress", "finishedForMe"])
         let wheel = app.pickerWheels.firstMatch
         XCTAssertTrue(wheel.waitForExistence(timeout: 5))
         XCTAssertEqual(wheel.value as? String, "30 ml")
-        XCTAssertTrue(app.buttons["Save 30 millilitres"].exists)
+        XCTAssertTrue(app.buttons["30 millilitres made up. Next"].exists)
         wheel.adjust(toPickerWheelValue: "75 ml")
-        let save = app.buttons["Save 75 millilitres"]
+        let next = app.buttons["75 millilitres made up. Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 3))
+        next.tap()
+        let save = app.buttons["All gone: 75 millilitres taken"]
         XCTAssertTrue(save.waitForExistence(timeout: 3))
         save.tap()
         // A bottle-only parent's panel closes by itself once the amount is in.

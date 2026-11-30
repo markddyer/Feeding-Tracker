@@ -98,12 +98,13 @@ public protocol VersionedPayload: Codable, Sendable {
 /// older build leaves unread and so can never save back without its details.
 public struct EventPayload: VersionedPayload, Hashable {
     /// 1: feeds and pumping. 2 (17 Nov 2026): adds `nappy`, `growth` and `medicine`. 3 (18 Nov
-    /// 2026): adds `milestone`. 4 (19 Nov 2026): adds the first's `crops`.
-    public static let currentVersion = 4
+    /// 2026): adds `milestone`. 4 (19 Nov 2026): adds the first's `crops`. 5 (30 Nov 2026): adds a
+    /// bottle's `madeUpML` (`18-feeds-per-kilo.md`, FP5).
+    public static let currentVersion = 5
 
     public var v: Int
-    /// Set for feeds.
-    public var feed: FeedDetails?
+    /// Set for feeds. Version 5 once a bottle holds a made-up amount.
+    public var feed: FeedDetails? { didSet { raiseVersion() } }
     /// Set for pumping sessions.
     public var pump: PumpDetails?
     /// Set for nappy changes. Version 2.
@@ -134,11 +135,14 @@ public struct EventPayload: VersionedPayload, Hashable {
         v = neededVersion
     }
 
-    /// The lowest version that knows every detail set here: 4 with a first's crops, 3 with a
-    /// first, 2 with a nappy, growth or medicine, otherwise 1.
+    /// The lowest version that knows every detail set here: 5 with a bottle's made-up amount, 4
+    /// with a first's crops, 3 with a first, 2 with a nappy, growth or medicine, otherwise 1. So an
+    /// ordinary feed is still version 1, which every build reads.
     public var neededVersion: Int {
-        if let milestone { return milestone.crops.isEmpty ? 3 : 4 }
-        return nappy == nil && growth == nil && medicine == nil ? 1 : 2
+        var needed = nappy == nil && growth == nil && medicine == nil ? 1 : 2
+        if let milestone { needed = max(needed, milestone.crops.isEmpty ? 3 : 4) }
+        if feed?.hasMadeUpAmounts == true { needed = max(needed, 5) }
+        return needed
     }
 
     /// Setting a version 2 detail on a version 1 payload raises it. It never goes down.
@@ -187,6 +191,14 @@ public enum PayloadCoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .millisecondsSince1970
+        // An event's details are never written with a version lower than they need, however they
+        // were made (an edit, a merge, a decode then a change): an older build that read a lower
+        // number would save the details back without the fields it doesn't know (Codex review of
+        // `18-feeds-per-kilo.md`, 1).
+        if var payload = value as? EventPayload {
+            payload.v = max(payload.v, payload.neededVersion)
+            return try encoder.encode(payload)
+        }
         return try encoder.encode(value)
     }
 

@@ -150,6 +150,11 @@ public struct WatchState: Codable, Hashable, Sendable {
     /// Where the Digital Crown starts for each milk: the last bottle's amount.
     public var lastFormulaML: Int?
     public var lastExpressedML: Int?
+    /// Where "How much made up?" starts (`18-feeds-per-kilo.md`, FP8): the last made-up amount of
+    /// each milk, or the last amount taken before any (outside review of the build, 6). Nil from an
+    /// older phone.
+    public var lastFormulaMadeUpML: Int? = nil
+    public var lastExpressedMadeUpML: Int? = nil
     /// The milk of the latest bottle: the button a double tap presses on a bottle-only watch.
     public var lastMilk: MilkKind?
     /// This parent's colour's name, for a feed the watch starts before the phone replies.
@@ -241,6 +246,14 @@ public struct WatchState: Codable, Hashable, Sendable {
     public func look(at now: Date) -> Look {
         let setting: LookSetting = lookSetting == .matchPhone ? .automatic : lookSetting
         return setting.resolve(dayHours: dayHours, timeZone: timeZone, phoneIsDark: false, now: now).look
+    }
+
+    /// Where the Digital Crown starts for "How much made up?".
+    public func startMadeUp(for milk: MilkKind) -> Int? {
+        switch milk {
+        case .formula: lastFormulaMadeUpML ?? lastExpressedMadeUpML ?? startAmount(for: milk)
+        case .expressed: lastExpressedMadeUpML ?? lastFormulaMadeUpML ?? startAmount(for: milk)
+        }
     }
 
     /// Where the Digital Crown starts for a bottle of `milk`.
@@ -558,6 +571,8 @@ extension HouseholdData {
         state.nextSide = suggestedNextSide(visible, babyID: babyID, now: now)
         state.lastFormulaML = lastBottleAmount(visible, babyID: babyID, milk: .formula)
         state.lastExpressedML = lastBottleAmount(visible, babyID: babyID, milk: .expressed)
+        state.lastFormulaMadeUpML = lastMadeUpAmount(visible, babyID: babyID, milk: .formula)
+        state.lastExpressedMadeUpML = lastMadeUpAmount(visible, babyID: babyID, milk: .expressed)
         state.lastMilk = visible.filter { $0.event.isLiveFeed && $0.event.babyID == babyID }
             .sorted { ($0.event.startedAt, $0.event.id) > ($1.event.startedAt, $1.event.id) }
             .lazy.compactMap { $0.payload?.feed?.bottles.last?.milk }.first
@@ -645,6 +660,9 @@ extension HouseholdData {
             guard let feed = events[feedID]?.snapshot, feed.event.deletedAt == nil,
                   let bottle = feed.payload?.feed?.bottles.first(where: { $0.id == bottleID }) else { return .refused }
             guard bottle.ml != ml else { return .unchanged }
+            // An older watch's taken-only amount never overwrites a bottle that has its two
+            // amounts since (Codex review of `18-feeds-per-kilo.md`, 7).
+            guard bottle.madeUpML == nil else { return .refused }
             let changed = edit(feedID, by: me, now: at) { snapshot in
                 var details = snapshot.payload?.feed ?? FeedDetails()
                 if let index = details.bottles.firstIndex(where: { $0.id == bottleID }) { details.bottles[index].ml = ml }

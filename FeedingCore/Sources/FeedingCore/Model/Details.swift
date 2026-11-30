@@ -35,13 +35,45 @@ public enum MilkKind: String, Hashable, Sendable, Codable, CaseIterable {
 public struct Bottle: Hashable, Sendable, Codable, Identifiable {
     public var id: String
     public var milk: MilkKind
-    /// Nil when the amount was skipped.
+    /// The amount taken. Nil when the amount was skipped; 0 is a real amount (all of it left).
     public var ml: Int?
+    /// How much went into the bottle (`docs/planning/18-feeds-per-kilo.md`, FP5). Nil for a bottle
+    /// logged without it: older entries, and a bottle whose amounts weren't asked yet. A payload
+    /// holding one needs `EventPayload` version 5.
+    public var madeUpML: Int?
 
-    public init(id: String = UUID().uuidString, milk: MilkKind, ml: Int? = nil) {
+    public init(id: String = UUID().uuidString, milk: MilkKind, ml: Int? = nil, madeUpML: Int? = nil) {
         self.id = id
         self.milk = milk
         self.ml = ml
+        self.madeUpML = madeUpML
+    }
+
+    /// What was left in the bottle, when both amounts are known.
+    public var leftML: Int? {
+        guard let madeUpML, let ml else { return nil }
+        return max(0, madeUpML - ml)
+    }
+
+    /// Finished: both amounts known and nothing left. Nil when either is unknown, so such a bottle
+    /// counts as neither finished nor not (Codex review of the plan, 4).
+    public var finished: Bool? {
+        guard let madeUpML, let ml else { return nil }
+        return ml >= madeUpML
+    }
+}
+
+/// The one rule for a bottle's two amounts, on the phone, the watch and Siri alike (Codex review
+/// of `18-feeds-per-kilo.md`, 4): what was left is from 0 to what was made up, and the amount taken
+/// is the difference, 0 included. Anything outside that is turned down, never clamped.
+public enum BottleAmounts {
+    /// The most a bottle holds on the amount wheels.
+    public static let largest = 300
+
+    /// The amount taken, or nil when the two don't fit together.
+    public static func taken(madeUp: Int, left: Int) -> Int? {
+        guard (1...largest).contains(madeUp), (0...madeUp).contains(left) else { return nil }
+        return madeUp - left
     }
 }
 
@@ -57,6 +89,46 @@ public struct FeedDetails: Hashable, Sendable, Codable {
 
     public func ml(of milk: MilkKind) -> Int {
         bottles.lazy.filter { $0.milk == milk }.compactMap(\.ml).reduce(0, +)
+    }
+
+    /// The bottles after an editor's save, bottle by bottle (Codex review of
+    /// `18-feeds-per-kilo.md`, 3): a bottle the editor changed, added or deleted takes the editor's
+    /// version; a bottle it left alone keeps `current`, the phone's copy now, so a change the other
+    /// phone made while the editor was open isn't undone. A bottle the editor deleted while the
+    /// other phone changed it is kept (the change is newer than what the editor saw).
+    public static func bottlesAfterEdit(original: [Bottle], draft: [Bottle], current: [Bottle]) -> [Bottle] {
+        let before = Dictionary(original.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let edited = Dictionary(draft.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [Bottle] = []
+        for bottle in current {
+            guard let was = before[bottle.id] else {
+                result.append(bottle)  // added on the other phone
+                continue
+            }
+            if let mine = edited[bottle.id] {
+                result.append(mine != was ? mine : bottle)
+            } else if bottle != was {
+                result.append(bottle)
+            }
+        }
+        let kept = Set(result.map(\.id))
+        result += draft.filter { before[$0.id] == nil && !kept.contains($0.id) }
+        return result
+    }
+
+    /// True when any bottle holds a made-up amount (`EventPayload` version 5).
+    public var hasMadeUpAmounts: Bool { bottles.contains { $0.madeUpML != nil } }
+
+    /// Sets a bottle's made-up amount and what was left, together (FP5): the amount taken becomes
+    /// the difference. False, and nothing changes, when there is no such bottle or the amounts
+    /// don't fit (`BottleAmounts`).
+    @discardableResult
+    public mutating func setAmounts(bottleID: String, madeUp: Int, left: Int) -> Bool {
+        guard let index = bottles.firstIndex(where: { $0.id == bottleID }),
+              let taken = BottleAmounts.taken(madeUp: madeUp, left: left) else { return false }
+        bottles[index].madeUpML = madeUp
+        bottles[index].ml = taken
+        return true
     }
 }
 

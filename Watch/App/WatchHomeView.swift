@@ -322,6 +322,17 @@ struct WatchHomeView: View {
                 guard let milk else { return }
                 link.sendFeedExtra(.addBottle(feedID: feedID, bottleID: UUID().uuidString, milk: milk, ml: nil), feedID: feedID)
             }
+        } else if let question, let state, state.understands(WatchCapability.bottleAmounts) {
+            // Made up, then "Any left?" (`18-feeds-per-kilo.md`, FP8), with a phone that takes both.
+            WatchMadeUpFlow(milk: question.bottle.milk, start: state.startMadeUp(for: question.bottle.milk) ?? 60) { madeUp, left in
+                if let madeUp, let left {
+                    link.sendFeedExtra(.amounts(feedID: question.feedID, bottleID: question.bottle.id, madeUp: madeUp, left: left),
+                                       feedID: question.feedID)
+                    link.rememberAmount(madeUp, milk: question.bottle.milk)
+                }
+                self.question = question.next
+            }
+            .id(question.bottle.id)
         } else if let question, let state {
             WatchAmountPicker(title: "How much \(question.bottle.milk == .formula ? "formula" : "expressed milk")?",
                               start: state.startAmount(for: question.bottle.milk) ?? 60) { ml in

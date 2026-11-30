@@ -16,6 +16,23 @@ enum SiriText {
         "\(ml) ml of \(milkName(milk)). Is that right?"
     }
 
+    // A bottle's two amounts (`18-feeds-per-kilo.md`, FP8): made up, then all gone or how much left.
+
+    static func howMuchMadeUp(_ milk: MilkKind) -> String {
+        "How much \(milkName(milk)) did you make up, in ml?"
+    }
+
+    static func madeUpIsThatRight(_ ml: Int, _ milk: MilkKind) -> String {
+        "\(ml) ml of \(milkName(milk)) made up. Is that right?"
+    }
+
+    static let wasItAllGone = "Was it all gone?"
+    static let howMuchLeft = "How much was left, in ml?"
+
+    static func leftIsThatRight(_ ml: Int) -> String {
+        "\(ml) ml left. Is that right?"
+    }
+
     static let whichMilk = "Formula or expressed milk?"
     static let whichSides = "Which side: left, right, left then right, or right then left?"
     static let weeOrPoo = "Wee, poo or both?"

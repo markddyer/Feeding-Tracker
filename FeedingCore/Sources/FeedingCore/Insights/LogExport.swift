@@ -9,6 +9,9 @@ import Foundation
 public let logExportColumns = [
     "Date", "Start", "End", "Minutes", "Kind", "Details", "Formula ml", "Expressed ml", "Left breast min",
     "Right breast min", "Pumped ml", "Weight kg", "Length cm", "Head cm", "Note", "Logged by", "Done by",
+    // Added at the end, so a sheet built on the first 17 columns still lines up
+    // (`18-feeds-per-kilo.md`, Codex review of the plan, 5).
+    "Made up ml",
 ]
 
 /// Every entry of `babyID` as CSV: a header line, then one line per entry, oldest first, by its
@@ -60,14 +63,14 @@ public func logExportCSV(_ snapshots: [EventSnapshot], babyID: String, timeZone:
 struct LogExportRow {
     var date = "", start = "", end = "", minutes = "", kind = "", details = ""
     var formula = "", expressed = "", left = "", right = "", pumped = "", weight = "", length = "", head = ""
-    var note = "", loggedBy = "", doneBy = ""
+    var note = "", loggedBy = "", doneBy = "", madeUp = ""
 
     /// The cells parents' own words can fill (details, note, names): always quoted.
     static let freeText: Set<Int> = [5, 14, 15, 16]
 
     var cells: [String] {
         [date, start, end, minutes, kind, details, formula, expressed, left, right, pumped, weight, length, head, note,
-         loggedBy, doneBy]
+         loggedBy, doneBy, madeUp]
     }
 }
 
@@ -82,12 +85,24 @@ func fillLogExportRow(_ row: inout LogExportRow, kind: EventKind, payload: Event
         }
         parts += feed.bottles.map { bottle in
             let milk = bottle.milk == .formula ? "formula" : "expressed milk"
-            return bottle.ml.map { "\(milk) \($0) ml" } ?? milk
+            // Taken "of" made up, when both are known (FP5); a made-up amount alone says so.
+            switch (bottle.ml, bottle.madeUpML) {
+            case let (taken?, madeUp?): return "\(milk) \(taken) of \(madeUp) ml"
+            case let (taken?, nil): return "\(milk) \(taken) ml"
+            case let (nil, madeUp?): return "\(milk), \(madeUp) ml made up"
+            case (nil, nil): return milk
+            }
         }
         row.details = parts.joined(separator: "; ").capitalizedFirstLetter
-        let formula = feed.ml(of: .formula), expressed = feed.ml(of: .expressed)
-        row.formula = formula > 0 ? "\(formula)" : ""
-        row.expressed = expressed > 0 ? "\(expressed)" : ""
+        // A milk's total once any of its bottles has an amount, 0 included: a bottle left whole is
+        // a measured 0, not a blank (Codex review of the plan, 5).
+        func total(_ amounts: [Int?]) -> String {
+            let known = amounts.compactMap { $0 }
+            return known.isEmpty ? "" : "\(known.reduce(0, +))"
+        }
+        row.formula = total(feed.bottles.filter { $0.milk == .formula }.map(\.ml))
+        row.expressed = total(feed.bottles.filter { $0.milk == .expressed }.map(\.ml))
+        row.madeUp = total(feed.bottles.map(\.madeUpML))
         // A side's minutes when any of its times was logged, 0 included (Codex review, 3).
         func minutes(_ side: BreastSide) -> String {
             let timed = feed.breast.filter { $0.side == side }.compactMap(\.durationSeconds)

@@ -30,6 +30,13 @@ struct AddBottleIntent: AppIntent {
     @Parameter(title: "Amount (ml)")
     var ml: Int?
 
+    /// A bottle's made-up amount and what was left (`18-feeds-per-kilo.md`, FP8).
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
+    @Parameter(title: "Left (ml)")
+    var left: Int?
+
     init() {}
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -148,7 +155,8 @@ enum VoiceRunner {
             for question in model.store.data.voiceQuestions(for: feed, bottleOnly: QuickFeedRunner.isBottleOnly) {
                 switch question {
                 case .amount(let bottleID, let milk):
-                    if let note = try await askAmount(intent.$ml, feedID: feed.id, bottleID: bottleID, milk: milk) {
+                    if let note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml, givenMadeUp: intent.madeUp, givenLeft: intent.left,
+                                                       feedID: feed.id, bottleID: bottleID, milk: milk) {
                         notes.append(note)
                     }
                 case .sides:
@@ -159,7 +167,8 @@ enum VoiceRunner {
                     // The bottle is saved as soon as its milk is known; the amount follows.
                     let bottleID = UUID().uuidString
                     apply(.addBottle(feedID: feed.id, bottleID: bottleID, milk: milk, ml: nil))
-                    if let note = try await askAmount(intent.$ml, feedID: feed.id, bottleID: bottleID, milk: milk) {
+                    if let note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml, givenMadeUp: intent.madeUp, givenLeft: intent.left,
+                                                       feedID: feed.id, bottleID: bottleID, milk: milk) {
                         notes.append(note)
                     }
                 }
@@ -188,6 +197,34 @@ enum VoiceRunner {
         if let saved = gap.ml { return SiriText.amountAlreadySaved(saved, milk) }
         apply(.amount(feedID: feedID, bottleID: bottleID, ml: ml))
         return nil
+    }
+
+    /// A bottle's amounts by voice (FP8): made up, then all gone or how much left, saved together
+    /// and only while the bottle is still empty. A saved Shortcut that gives `ml` (the amount
+    /// taken) keeps today's one question (Codex review of `18-feeds-per-kilo.md`, 8).
+    private static func askAmounts(_ madeUp: IntentParameter<Int?>, _ left: IntentParameter<Int?>, legacy: IntentParameter<Int?>,
+                                   given: Int?, givenMadeUp: Int? = nil, givenLeft: Int? = nil,
+                                   feedID: String, bottleID: String, milk: MilkKind) async throws -> String? {
+        // A Shortcut that gives only the amount taken keeps today's one question; one that gives a
+        // made-up amount uses it, with what was left (or the difference from the amount taken).
+        if given != nil, givenMadeUp == nil {
+            return try await askAmount(legacy, feedID: feedID, bottleID: bottleID, milk: milk, given: given)
+        }
+        let leftGiven = givenLeft ?? zip2(givenMadeUp, given).map { $0 - $1 }
+        guard let pair = try await SiriAmounts.ask(madeUp: madeUp, left: left, milk: milk, givenMadeUp: givenMadeUp,
+                                                   givenLeft: leftGiven) else { return SiriText.amountNotSaved }
+        let gap = AppModel.shared.store.data.voiceAmountGap(feedID: feedID, bottleID: bottleID)
+        guard gap.present else { return SiriText.amountNotSaved }
+        if let saved = gap.ml { return SiriText.amountAlreadySaved(saved, milk) }
+        guard apply(.amounts(feedID: feedID, bottleID: bottleID, madeUp: pair.madeUp, left: pair.left)) == .applied else {
+            return SiriText.amountNotSaved
+        }
+        return nil
+    }
+
+    private static func zip2(_ a: Int?, _ b: Int?) -> (Int, Int)? {
+        guard let a, let b else { return nil }
+        return (a, b)
     }
 
     // MARK: Add a bottle
@@ -227,7 +264,8 @@ enum VoiceRunner {
             var ml: Int?
             if feed.endedAt != nil {
                 do {
-                    note = try await askAmount(intent.$ml, feedID: id, bottleID: bottleID, milk: milk, given: intent.ml)
+                    note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml, givenMadeUp: intent.madeUp, givenLeft: intent.left,
+                                                feedID: id, bottleID: bottleID, milk: milk)
                 } catch {
                     note = SiriText.amountNotSaved
                 }

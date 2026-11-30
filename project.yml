@@ -9,6 +9,10 @@
 name: Feeding
 
 options:
+  # The private files (docs/planning/18-feeds-per-kilo.md, FP10) are gitignored. Where they are
+  # missing (CI, a fresh checkout), empty ones stand in, so the build finds its resources; the app
+  # then shows no growth lines and no guide words. `touch -a` never changes a real file's content.
+  preGenCommand: mkdir -p Private && touch -a Private/weianthro.txt Private/feed-guides.json
   bundleIdPrefix: com.tracker
   deploymentTarget:
     iOS: "27.1"
@@ -47,6 +51,15 @@ targetTemplates:
       - path: App
       # Shared with the widget extension: the quick feed actions and the Lock Screen widget's view.
       - path: Shared
+      # The WHO growth data and the feed guides' words, which may not be published
+      # (docs/planning/18-feeds-per-kilo.md, FP10): only on the Mac that builds the household's
+      # app, gitignored. A build without them (CI) shows no growth lines and no guide words.
+      - path: Private/weianthro.txt
+        optional: true
+        buildPhase: resources
+      - path: Private/feed-guides.json
+        optional: true
+        buildPhase: resources
     dependencies:
       - package: FeedingCore
       # The AI insights' parts (docs/planning/12-ai-insights-gauntlet.md, R1): only the app uses them.

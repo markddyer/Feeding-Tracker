@@ -35,7 +35,21 @@ struct WatchAddToFeedScreen: View {
             let feed = state.finishedFeed(ask.feedID)
             // A breastfeed asks for sides even on a bottle-only watch, as the phone's panel.
             let choices = DetailChoices(feed?.details ?? FeedDetails(), bottleOnly: state.bottleOnly && feed?.breastfeed != true)
-            if let milk {
+            if let milk, state.understands(WatchCapability.bottleAmounts) {
+                // A new bottle, made up then "Any left?" (FP8): the bottle, then its two amounts.
+                WatchMadeUpFlow(milk: milk, start: state.startMadeUp(for: milk) ?? 60, noneTitle: "No amount") { madeUp, left in
+                    let bottleID = UUID().uuidString
+                    link.sendFeedExtra(.addBottle(feedID: ask.feedID, bottleID: bottleID, milk: milk, ml: nil), feedID: ask.feedID)
+                    if let madeUp, let left {
+                        link.sendFeedExtra(.amounts(feedID: ask.feedID, bottleID: bottleID, madeUp: madeUp, left: left), feedID: ask.feedID)
+                        link.rememberAmount(madeUp, milk: milk)
+                    } else {
+                        self.ask?.skipped.insert(bottleID)
+                    }
+                    self.milk = nil
+                }
+                .id(milk)
+            } else if let milk {
                 // A new bottle: its amount, then it is sent with it.
                 WatchAmountPicker(title: amountTitle(milk), start: state.startAmount(for: milk) ?? 60, noneTitle: "No amount") { ml in
                     let bottleID = UUID().uuidString
@@ -49,6 +63,17 @@ struct WatchAddToFeedScreen: View {
                     self.milk = nil
                 }
                 .id(milk)
+            } else if let bottle = choices.unmeasured.first(where: { !ask.skipped.contains($0.id) }),
+                      state.understands(WatchCapability.bottleAmounts) {
+                WatchMadeUpFlow(milk: bottle.milk, start: bottle.madeUpML ?? state.startMadeUp(for: bottle.milk) ?? 60) { madeUp, left in
+                    if let madeUp, let left {
+                        link.sendFeedExtra(.amounts(feedID: ask.feedID, bottleID: bottle.id, madeUp: madeUp, left: left), feedID: ask.feedID)
+                        link.rememberAmount(madeUp, milk: bottle.milk)
+                    } else {
+                        self.ask?.skipped.insert(bottle.id)
+                    }
+                }
+                .id(bottle.id)
             } else if let bottle = choices.unmeasured.first(where: { !ask.skipped.contains($0.id) }) {
                 WatchAmountPicker(title: amountTitle(bottle.milk), start: state.startAmount(for: bottle.milk) ?? 60) { ml in
                     if let ml {

@@ -349,7 +349,7 @@ struct HomeFacts {
         }
         for bottle in payload.feed?.bottles ?? [] {
             let milk = bottle.milk == .formula ? "Formula" : "Expressed"
-            parts.append(bottle.ml.map { "\(milk) \($0) ml" } ?? milk)
+            parts.append(HomeText.bottleAmount(bottle).map { "\(milk) \($0)" } ?? milk)
         }
         if let pump = payload.pump {
             parts.append("Pumped \(pump.totalML) ml")

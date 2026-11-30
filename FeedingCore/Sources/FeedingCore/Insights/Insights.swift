@@ -26,6 +26,17 @@ public func lastBottleAmount(_ snapshots: [EventSnapshot], babyID: String, milk:
     return (bottles.first { $0.milk == milk } ?? bottles.first)?.ml
 }
 
+/// Where the "How much made up?" wheel starts (Codex review of `18-feeds-per-kilo.md`, 4): the
+/// most recent made-up amount of `milk`, or of any bottle; before any bottle has one, the last
+/// amount taken, as the wheel started before.
+public func lastMadeUpAmount(_ snapshots: [EventSnapshot], babyID: String, milk: MilkKind) -> Int? {
+    let feeds = snapshots.filter { $0.event.isLiveFeed && $0.event.babyID == babyID }
+    let newestFirst = feeds.sorted { ($0.event.startedAt, $0.event.id) > ($1.event.startedAt, $1.event.id) }
+    let bottles = newestFirst.flatMap { ($0.payload?.feed?.bottles ?? []).reversed() }.filter { $0.madeUpML != nil }
+    return (bottles.first { $0.milk == milk } ?? bottles.first)?.madeUpML
+        ?? lastBottleAmount(snapshots, babyID: babyID, milk: milk)
+}
+
 /// Totals for a stretch of time, such as the last 24 hours. No targets and no verdicts.
 public struct FeedSummary: Hashable, Sendable {
     public var feeds = 0

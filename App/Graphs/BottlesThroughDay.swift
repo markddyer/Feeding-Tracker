@@ -1,5 +1,6 @@
 import Charts
 import FeedingCore
+import FeedingInsights
 import SwiftUI
 
 // "Bottles through the day" (Parent A, 26 Nov 2026, look A, `docs/planning/14-bottles-through-the-day.md`):
@@ -36,7 +37,15 @@ struct BottlesThroughDayPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
                     if let facts {
-                        let top = VStack(alignment: .leading, spacing: 11) { pageTop(facts, zone: zone, now: now) }
+                        let top = VStack(alignment: .leading, spacing: 11) {
+                            pageTop(facts, zone: zone, now: now)
+                            // Yesterday per kilo and the 6 days before, whatever day the chart shows
+                            // (`18-feeds-per-kilo.md`, FP6 B; Codex review of the plan, 9).
+                            PerKiloTile(days: perKiloDays(data.visibleSnapshots(babyID: babyID), babyID: babyID, timeZone: zone,
+                                                          birthDate: data.birthDate(babyID: babyID), now: now,
+                                                          isBreastfeed: { data.isBreastfeed($0) }),
+                                        checks: data.passageChecks, today: PlainDate(now, in: zone))
+                        }
                         let list = VStack(alignment: .leading, spacing: 8) {
                             rows(facts, data: data, babyID: babyID, zone: zone, now: now)
                         }

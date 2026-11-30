@@ -334,13 +334,15 @@ struct FeedDetailsPanel: View {
                     }
                 }
             }
-            // One bottle at a time, so the panel holds one wheel. Its Save is the main button and
-            // Done the soft one beside it, so a sleepy tap saves the amount on the wheel.
+            // One bottle at a time, so the panel holds one wheel. "How much made up?", then "Any
+            // left in the bottle?" (FP5 of `18-feeds-per-kilo.md`); the two amounts are saved together.
             if let bottle = choices.unmeasured.first {
                 let babyID = feed.event.babyID
-                let last = lastBottleAmount(store.data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: bottle.milk)
-                AmountQuestion(milk: bottle.milk, start: AmountWheel.start(last), done: done) { setAmount(bottle.id, $0) }
-                    .id(bottle.id)
+                let last = lastMadeUpAmount(store.data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: bottle.milk)
+                AmountQuestion(milk: bottle.milk, madeUp: bottle.madeUpML, start: AmountWheel.start(last), done: done) {
+                    setAmounts(bottle.id, madeUp: $0, left: $1)
+                }
+                .id(bottle.id)
             } else {
                 BigButton(title: "Done", prominent: true, action: done)
             }
@@ -371,34 +373,53 @@ struct FeedDetailsPanel: View {
         }
     }
 
-    private func setAmount(_ bottleID: String, _ ml: Int) {
+    /// Saves the made-up amount and what was left together: the amount taken is the difference
+    /// (`FeedDetails.setAmounts`, one rule with the watch and Siri).
+    private func setAmounts(_ bottleID: String, madeUp: Int, left: Int) {
         edit { details in
-            if let index = details.bottles.firstIndex(where: { $0.id == bottleID }) {
-                details.bottles[index].ml = ml
-            }
+            details.setAmounts(bottleID: bottleID, madeUp: madeUp, left: left)
         }
     }
 }
 
-/// "How much formula?": the amount wheel, then Save beside a soft Done. Turning the wheel saves
-/// nothing, so a bottle never gets an amount nobody chose; Save does. Done closes the panel with
-/// no amount, as before.
+/// A bottle's amounts after a feed (Parent A's choice FP5 B, 29 Nov 2026, `18-feeds-per-kilo.md`):
+/// "How much made up?" on the wheel, then "Any left in the bottle?": "All gone" saves it all as
+/// taken; "Some left" opens "How much left?" and Save ("took 90 ml"). Nothing is saved until one of
+/// those, so a bottle never gets one amount without the other (Codex review of the plan, 4). Done
+/// closes the panel with no amount, as before. A made-up amount already saved (Siri was stopped at
+/// "Any left?") starts at that question.
 private struct AmountQuestion: View {
     let milk: MilkKind
+    let savedMadeUp: Int?
     let done: () -> Void
-    let save: (Int) -> Void
+    let save: (_ madeUp: Int, _ left: Int) -> Void
+    /// The made-up wheel.
     @State private var ml: Int
+    /// The made-up amount chosen, once Next is tapped.
+    @State private var chosen: Int?
+    @State private var someLeft = false
+    @State private var left = 30
 
-    init(milk: MilkKind, start: Int, done: @escaping () -> Void, save: @escaping (Int) -> Void) {
+    init(milk: MilkKind, madeUp: Int?, start: Int, done: @escaping () -> Void, save: @escaping (Int, Int) -> Void) {
         self.milk = milk
+        savedMadeUp = madeUp
         self.done = done
         self.save = save
-        _ml = State(initialValue: start)
+        _ml = State(initialValue: madeUp ?? start)
+        _chosen = State(initialValue: madeUp)
     }
 
     var body: some View {
-        let title = "How much \(HomeText.milkName(milk).lowercased())?"
-        VStack(alignment: .leading, spacing: 12) {
+        if let madeUp = chosen {
+            anyLeft(madeUp)
+        } else {
+            madeUpWheel
+        }
+    }
+
+    private var madeUpWheel: some View {
+        let title = "How much \(HomeText.milkName(milk).lowercased()) made up?"
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(title).feedText(.label).foregroundStyle(Theme.textMuted)
                 AmountWheel(ml: $ml, label: title)
@@ -409,10 +430,92 @@ private struct AmountQuestion: View {
                 BigButton(title: "Done", prominent: false, action: done)
                     .frame(maxWidth: 120)
                     .accessibilityLabel("Done, with no amount")
-                BigButton(title: "Save", prominent: true, mark: .bottle, amount: "\(ml) ml") { save(ml) }
-                    .accessibilityLabel("Save \(ml) millilitres")
+                BigButton(title: "Next", prominent: true, mark: .bottle, amount: "\(ml) ml") {
+                    chosen = ml
+                    left = min(30, ml)
+                }
+                .accessibilityLabel("\(ml) millilitres made up. Next")
+                .accessibilityIdentifier("madeUpNext")
             }
         }
+    }
+
+    private func anyLeft(_ madeUp: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // The made-up amount, with a way back to change it.
+            Button {
+                chosen = nil
+                someLeft = false
+            } label: {
+                HStack {
+                    Text("Made up").feedText(.subheadline)
+                    Spacer()
+                    Text("\(madeUp) ml").feedText(.subheadline).monospacedDigit()
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textMuted)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.smallButton))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Made up, \(madeUp) millilitres")
+            .accessibilityHint("Changes the amount made up")
+            if someLeft {
+                let title = "How much left?"
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title).feedText(.label).foregroundStyle(Theme.textMuted)
+                    LeftWheel(left: $left, madeUp: madeUp, label: title)
+                        .frame(maxWidth: .infinity)
+                        .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.smallButton))
+                }
+                HStack(spacing: 8) {
+                    BigButton(title: "Done", prominent: false, action: done)
+                        .frame(maxWidth: 120)
+                        .accessibilityLabel("Done, with no amount")
+                    BigButton(title: "Save", prominent: true, mark: .bottle, amount: "took \(madeUp - left) ml") { save(madeUp, left) }
+                        .accessibilityLabel("Save: \(left) millilitres left, \(madeUp - left) taken")
+                        .accessibilityIdentifier("leftSave")
+                }
+            } else {
+                Text("Any left in the bottle?").feedText(.label).foregroundStyle(Theme.textMuted)
+                HStack(spacing: 8) {
+                    // No amount on the button: the "Made up" row above says it, and with it the
+                    // words were cut off on a phone (30 Nov 2026).
+                    BigButton(title: "All gone", prominent: true, mark: .bottle) { save(madeUp, 0) }
+                        .accessibilityLabel("All gone: \(madeUp) millilitres taken")
+                        .accessibilityIdentifier("allGone")
+                    BigButton(title: "Some left", prominent: false) { someLeft = true }
+                        .accessibilityIdentifier("someLeft")
+                }
+            }
+        }
+    }
+}
+
+/// "How much left?": every 5 ml from 5 up to what was made up (and that amount itself, when it
+/// isn't a step), so what was left can never be more than went in.
+struct LeftWheel: View {
+    @Binding var left: Int
+    let madeUp: Int
+    let label: String
+
+    static func amounts(madeUp: Int) -> [Int] {
+        var amounts = Array(stride(from: AmountWheel.step, through: madeUp, by: AmountWheel.step))
+        if madeUp > 0, !amounts.contains(madeUp) { amounts.append(madeUp) }
+        return amounts.isEmpty ? [madeUp] : amounts
+    }
+
+    var body: some View {
+        Picker(label, selection: $left) {
+            ForEach(Self.amounts(madeUp: madeUp), id: \.self) { amount in
+                Text("\(amount) ml").feedText(.body)
+            }
+        }
+        .pickerStyle(.wheel)
+        .frame(height: 130)
+        .clipped()
+        .onAppear { left = Self.amounts(madeUp: madeUp).last { $0 <= left } ?? Self.amounts(madeUp: madeUp)[0] }
     }
 }
 
