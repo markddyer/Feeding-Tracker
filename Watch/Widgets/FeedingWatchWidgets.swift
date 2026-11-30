@@ -74,10 +74,19 @@ struct WatchLastFeedView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    /// The ring in the bar's colours on a full-colour face; the face's own colour otherwise.
+    /// The ring and the corner's band in the watch face's colours on a full-colour face
+    /// (`WatchFaceColours`, 29 Nov 2026); the face's own colour otherwise.
     private func ring(_ steps: WindowSteps?) -> AnyShapeStyle {
         guard renderingMode == .fullColor, let steps, let state = entry.state else { return AnyShapeStyle(.tint) }
-        return AnyShapeStyle(WatchWindowTrack.ringGradient(steps, palette: WatchPalette.of(state.look(at: entry.date))))
+        return AnyShapeStyle(WatchFaceColours.gradient(steps, look: state.look(at: entry.date)))
+    }
+
+    /// A time at one end of the corner's band, in that end's colour on a full-colour face.
+    private func endLabel(_ text: String, _ kind: WindowSteps.PartKind?) -> some View {
+        let look = entry.state?.look(at: entry.date) ?? .day
+        return Text(text)
+            .foregroundStyle(renderingMode == .fullColor && kind != nil
+                             ? AnyShapeStyle(WatchFaceColours.colour(kind ?? .window, look: look)) : AnyShapeStyle(.primary))
     }
 
     var body: some View {
@@ -115,9 +124,21 @@ struct WatchLastFeedView: View {
                 .widgetLabel {
                     if running != nil {
                         Text("Feed running")
-                    } else if let steps = entry.state?.windowSteps(at: now) {
-                        Gauge(value: WatchWindowTrack.ringProgress(steps)) { Text("Last feed") }
-                            .tint(ring(steps))
+                    } else if let state = entry.state, let steps = state.windowSteps(at: now) {
+                        // Apple's way (29 Nov 2026): the whole band with a dot at now, the feed's
+                        // time at one end and the backup alarm's at the other.
+                        let ends = WatchFaceColours.ends(steps, clock: state.clock)
+                        Gauge(value: WatchWindowTrack.ringProgress(steps)) {
+                            Text("Last feed")
+                        } currentValueLabel: {
+                            Text(GlanceText.compactElapsed(since ?? 0))
+                        } minimumValueLabel: {
+                            endLabel(ends.start, steps.parts.first?.kind)
+                        } maximumValueLabel: {
+                            endLabel(ends.end, steps.parts.last?.kind)
+                        }
+                        .gaugeStyle(.accessoryLinear)
+                        .tint(ring(steps))
                     } else {
                         Gauge(value: glance.windowProgress(at: now)) { Text("Last feed") }
                     }
@@ -152,11 +173,18 @@ struct WatchLastFeedView: View {
                 if let state = entry.state, let steps = state.windowSteps(at: entry.date) {
                     // The phone's words and bar (the users' choices of 21 Nov 2026): where now is,
                     // then the three coloured parts with the needle at now.
-                    let palette = WatchPalette.of(state.look(at: entry.date))
+                    let look = state.look(at: entry.date)
+                    let palette = WatchPalette.of(look)
                     Text(steps.line(state.clock).main)
                         .font(.system(.body, design: .rounded).monospacedDigit())
                         .foregroundStyle(renderingMode == .fullColor ? palette.text : .white)
-                    WatchWindowTrack(steps: steps, palette: palette, height: 8, bell: false)
+                    // A full-colour face: the bright band with a dot at now (29 Nov 2026). A tinted
+                    // face keeps the bar in the face's colour.
+                    if renderingMode == .fullColor {
+                        WatchFaceBand(steps: steps, look: look)
+                    } else {
+                        WatchWindowTrack(steps: steps, palette: palette, height: 8, bell: false)
+                    }
                 } else if let opens = glance.windowOpens {
                     Text("Window opens \(GlanceText.clock(opens, timeZoneID: glance.timeZoneID))")
                         .font(.system(.body, design: .rounded).monospacedDigit())

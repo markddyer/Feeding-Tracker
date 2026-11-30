@@ -244,7 +244,7 @@ struct WatchFaceGallery: View {
                 Text(steps.line(state.clock).main)
                     .font(.system(.body, design: .rounded).monospacedDigit())
                     .foregroundStyle(palette.text)
-                WatchWindowTrack(steps: steps, palette: palette, height: 8, bell: false)
+                WatchFaceBand(steps: steps, look: look)
             }
         }
         .lineLimit(1)

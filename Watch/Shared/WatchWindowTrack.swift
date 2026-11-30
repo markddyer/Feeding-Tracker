@@ -113,28 +113,91 @@ struct WatchWindowTrack: View {
             .offset(x: centre - line / 2 - rim, y: -overhang)
     }
 
-    /// The same parts as a ring, for the round watch face pieces: hard stops at the window's
-    /// opening and at the alert, so each stretch keeps its colour.
-    static func ringGradient(_ steps: WindowSteps, palette: WatchPalette) -> Gradient {
-        let parts = steps.parts
-        guard let total = parts.last?.to, total > 0 else { return Gradient(colors: [palette.primary]) }
-        var stops: [Gradient.Stop] = []
-        for part in parts {
-            let colour: Color = switch part.kind {
-            case .sinceFeed: palette.wait
-            case .window: palette.primary
-            case .backup: palette.backup
-            }
-            stops.append(.init(color: colour, location: part.from / total))
-            stops.append(.init(color: colour, location: part.to / total))
-        }
-        return Gradient(stops: stops)
-    }
-
     /// How far round the ring now is: the whole bar's length, from the feed to the backup alarm.
     static func ringProgress(_ steps: WindowSteps) -> Double {
         guard let total = steps.parts.last?.to, total > 0 else { return 0 }
         return min(1, max(0, steps.elapsed / total))
+    }
+}
+
+/// The watch face's "Last feed" colours (Parent A's choices A and A, 29 Nov 2026,
+/// `designs/watch-face-colours-20261129/round1.html` in the gstack design folder), drawn Apple's
+/// way: the whole band from the feed to the backup alarm always shows, blending from part to part,
+/// with a dot at now. Bright forms of the bar's three meanings: sky blue for the wait, coral for
+/// the feeding window, hot terracotta up to the backup alarm; no green and no red (`DESIGN.md`,
+/// "Window bar"). At night the same colours at 80%, not the app's night colours: the watch dims
+/// its face by itself. Full-colour faces only; a tinted face keeps the face's own colour.
+enum WatchFaceColours {
+    /// Night's share of the day colours' brightness.
+    static let nightBrightness = 0.8
+
+    static func colour(_ kind: WindowSteps.PartKind, look: Look) -> Color {
+        let hex: UInt32 = switch kind {
+        case .sinceFeed: 0x4FC3F7
+        case .window: 0xFF8E6E
+        case .backup: 0xFF5A36
+        }
+        let k = look == .night ? nightBrightness : 1
+        return Color(red: Double((hex >> 16) & 0xFF) / 255 * k, green: Double((hex >> 8) & 0xFF) / 255 * k,
+                     blue: Double(hex & 0xFF) / 255 * k)
+    }
+
+    /// The band's colours from the feed (0) to its end (1): each part in its colour, blending into
+    /// the next over a short stretch either side of their edge (at most a third of the part).
+    static func gradient(_ steps: WindowSteps, look: Look) -> Gradient {
+        let parts = steps.parts
+        guard let total = parts.last?.to, total > 0 else { return Gradient(colors: [colour(.window, look: look)]) }
+        var stops: [Gradient.Stop] = []
+        for part in parts {
+            let from = part.from / total, to = part.to / total
+            let blend = min(0.06, (to - from) / 3)
+            let colour = colour(part.kind, look: look)
+            stops.append(.init(color: colour, location: part.from == 0 ? 0 : from + blend))
+            stops.append(.init(color: colour, location: part.to >= total ? 1 : to - blend))
+        }
+        return Gradient(stops: stops)
+    }
+
+    /// The dot's colour: the part now is in.
+    static func now(_ steps: WindowSteps, look: Look) -> Color {
+        colour(steps.currentPart ?? .window, look: look)
+    }
+
+    /// The times at the band's two ends, as on Apple's gauges: the feed's start, and the backup
+    /// alarm's time (nothing with alerts off: the window never closes, so its end has no time).
+    static func ends(_ steps: WindowSteps, clock: (Date) -> String) -> (start: String, end: String) {
+        (clock(steps.lastFeed), steps.backupAt.map(clock) ?? "")
+    }
+}
+
+/// The big watch face piece's band (`WatchFaceColours`): the whole band in its blended colours,
+/// and a dot at now, edged in black so it shows on every colour.
+struct WatchFaceBand: View {
+    let steps: WindowSteps
+    let look: Look
+    var height: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let dot = height + 6
+            let x = min(max(width * WatchWindowTrack.ringProgress(steps), dot / 2), width - dot / 2)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(LinearGradient(gradient: WatchFaceColours.gradient(steps, look: look),
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(height: height)
+                Circle()
+                    .fill(WatchFaceColours.now(steps, look: look))
+                    .frame(width: dot, height: dot)
+                    .padding(2)
+                    .background(.black, in: Circle())
+                    .offset(x: x - dot / 2 - 2)
+            }
+            .frame(height: dot + 4)
+        }
+        .frame(height: height + 10)
+        .accessibilityHidden(true)
     }
 }
 
