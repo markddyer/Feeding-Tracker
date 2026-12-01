@@ -137,6 +137,13 @@ enum SiriAmount {
                       fits: VoiceLog.isAmount, given: given)
     }
 
+    /// The made-up amount before a bottle starts, or before one is added during a feed
+    /// (`21-made-up-at-start.md`): "How much formula did you make up, in ml?", read back.
+    static func askMadeUp(_ parameter: IntentParameter<Int?>, milk: MilkKind, given: Int? = nil) async throws -> Int? {
+        try await ask(parameter, question: SiriText.howMuchMadeUp(milk), readBack: { SiriText.madeUpIsThatRight($0, milk) },
+                      fits: VoiceLog.isAmount, given: given)
+    }
+
     /// Any amount question: asked, read back for a "yes", up to three tries and two noes.
     static func ask(_ parameter: IntentParameter<Int?>, question: String, readBack: (Int) -> String, fits: (Int) -> Bool,
                     given: Int? = nil) async throws -> Int? {
@@ -167,14 +174,23 @@ enum SiriAmount {
 /// panel asks both (the two are always saved together, as on the phone and the watch).
 enum SiriAmounts {
     /// `givenMadeUp` and `givenLeft`: amounts a Shortcut filled in, read back for a "yes" like any other.
+    /// `known`: the made-up amount saved when the feed started (`21-made-up-at-start.md`, MU2 A):
+    /// not asked again, and "Was it all gone?" says it.
     static func ask(madeUp: IntentParameter<Int?>, left: IntentParameter<Int?>, milk: MilkKind,
-                    givenMadeUp: Int? = nil, givenLeft: Int? = nil) async throws -> (madeUp: Int, left: Int)? {
-        // The made-up amount on the wheels' range, 5 to 300 ml, as everywhere else.
-        guard let made = try await SiriAmount.ask(madeUp, question: SiriText.howMuchMadeUp(milk),
-                                                  readBack: { SiriText.madeUpIsThatRight($0, milk) },
-                                                  fits: VoiceLog.isAmount, given: givenMadeUp) else { return nil }
+                    givenMadeUp: Int? = nil, givenLeft: Int? = nil, known: Int? = nil) async throws -> (madeUp: Int, left: Int)? {
+        let made: Int
+        if let known {
+            made = known
+        } else {
+            // The made-up amount on the wheels' range, 5 to 300 ml, as everywhere else.
+            guard let said = try await SiriAmount.ask(madeUp, question: SiriText.howMuchMadeUp(milk),
+                                                      readBack: { SiriText.madeUpIsThatRight($0, milk) },
+                                                      fits: VoiceLog.isAmount, given: givenMadeUp) else { return nil }
+            made = said
+        }
+        let allGone = known.map { SiriText.madeUpWasItAllGone($0, milk) } ?? SiriText.wasItAllGone
         if givenLeft == nil,
-           try await madeUp.requestConfirmation(for: made, dialog: IntentDialog(stringLiteral: SiriText.wasItAllGone)) {
+           try await madeUp.requestConfirmation(for: made, dialog: IntentDialog(stringLiteral: allGone)) {
             return (made, 0)
         }
         guard let rest = try await SiriAmount.ask(left, question: SiriText.howMuchLeft, readBack: { SiriText.leftIsThatRight($0) },

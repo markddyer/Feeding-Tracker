@@ -142,7 +142,7 @@ final class PhoneLink {
     func unansweredTap(about feedID: String) -> String? {
         let first = saved.pending.filter { request in
             switch request.command {
-            case .start(let id, _, _, _), .switchSide(let id, _), .finish(let id), .setAmount(let id, _, _), .discard(let id):
+            case .start(let id, _, _, _, _), .switchSide(let id, _), .finish(let id), .setAmount(let id, _, _), .discard(let id):
                 id == feedID
             default:
                 false
@@ -166,11 +166,11 @@ final class PhoneLink {
     /// The unanswered tap that made this bottle: a bottle-only Start, or a bottle added here.
     private func unansweredTap(making bottleID: String) -> String? {
         if let start = saved.pending.last(where: {
-            if case .start(_, let milk, let id, _) = $0.command { return milk != nil && id == bottleID }
+            if case .start(_, let milk, let id, _, _) = $0.command { return milk != nil && id == bottleID }
             return false
         }) { return start.id }
         return saved.actions.last { request in
-            if case .addBottle(_, let id, _, _) = request.action { return id == bottleID }
+            if case .addBottle(_, let id, _, _, _) = request.action { return id == bottleID }
             return false
         }?.id
     }

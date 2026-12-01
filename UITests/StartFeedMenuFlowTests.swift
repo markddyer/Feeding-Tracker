@@ -99,8 +99,9 @@ final class StartFeedMenuFlowTests: XCTestCase {
         app.buttons["Cancel"].tap()
     }
 
-    /// On a bottle-only phone the milks are the "Now" answers: still two taps to start a bottle.
-    func testABottleOnlyPhoneStartsABottleInTwoTaps() {
+    /// On a bottle-only phone the milks are the "Now" answers; the made-up wheel follows, and the
+    /// bottle starts at its Start (`21-made-up-at-start.md`, MU1 B).
+    func testABottleOnlyPhoneStartsABottleAfterItsAmount() {
         let app = launch(style: "bottleOnly", look: "alwaysNight")
         openStart(app)
         let formula = app.buttons["Formula"]
@@ -110,6 +111,10 @@ final class StartFeedMenuFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Earlier"].exists)
         keep(app, "bottle-only list at night")
         formula.tap()
+        let start = app.buttons["startAmountConfirm"]
+        XCTAssertTrue(start.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Finish"].exists, "nothing runs before the amount")
+        start.tap()
         XCTAssertTrue(app.buttons["Finish"].waitForExistence(timeout: 3), "a bottle feed runs")
     }
 }

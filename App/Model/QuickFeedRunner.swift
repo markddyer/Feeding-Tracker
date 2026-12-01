@@ -11,14 +11,26 @@ enum QuickFeedRunner {
         UserDefaults.standard.string(forKey: FeedingStyle.storageKey) == FeedingStyle.bottleOnly.rawValue
     }
 
-    static func start(bottle: MilkKind?, now: Date = Date()) async -> String {
+    /// A feed runs now, as far as this phone knows: Siri's Start then asks nothing more.
+    static var feedRunning: Bool {
+        guard let baby = AppModel.shared.baby else { return false }
+        return AppModel.shared.store.data.feedInProgress(babyID: baby.name) != nil
+    }
+
+    /// `madeUp`: the bottle's made-up amount, asked before the start (`21-made-up-at-start.md`).
+    static func start(bottle: MilkKind?, madeUp: Int? = nil, now: Date = Date()) async -> String {
         let model = AppModel.shared
         guard let me = model.me, let baby = model.baby else { return GlanceText.notSetUp }
         let result = model.store.change {
-            $0.quickStartFeed(babyID: baby.name, bottle: bottle, by: me, timeZoneID: TimeZone.current.identifier, now: now)
+            $0.quickStartFeed(babyID: baby.name, bottle: bottle, madeUp: madeUp, by: me, timeZoneID: TimeZone.current.identifier,
+                              now: now)
         }
         await settle()
-        return said(result, me: me, now: now)
+        let words = said(result, me: me, now: now)
+        if case .started(let id, _, _) = result, let made = model.store.data.events[id]?.snapshot.payload?.feed?.bottles.first?.madeUpML {
+            return words + " " + SiriText.madeUpNote(made)
+        }
+        return words
     }
 
     static func finish(now: Date = Date()) async -> String {

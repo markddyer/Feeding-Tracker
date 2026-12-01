@@ -229,8 +229,9 @@ struct MadeUpBottleTests {
         #expect(data.events[feed.id]?.snapshot.payload?.feed?.bottles.first?.ml == nil)
     }
 
-    /// A running feed never holds a made-up amount, so an older build can always finish it.
-    @Test func undoOfFinishDropsTheMadeUpAmountsAndTheVersion() throws {
+    /// Since `21-made-up-at-start.md` a running feed may hold a made-up amount (every build in the
+    /// household reads version 5): Undo of Finish keeps both amounts and the version.
+    @Test func undoOfFinishKeepsTheMadeUpAmountsAndTheVersion() throws {
         var data = HouseholdData()
         let (feed, bottleID) = try finishedFeed(&data)
         let later = start.addingTimeInterval(1300)
@@ -239,23 +240,18 @@ struct MadeUpBottleTests {
         let reopened = data.edit(feed.id, by: parentA, now: later) { $0.event.endedAt = nil }
         #expect(reopened)
         let bottle = data.events[feed.id]?.snapshot.payload?.feed?.bottles.first
-        #expect(bottle?.madeUpML == nil)
-        #expect(bottle?.ml == 90, "the amount taken stays")
-        #expect(data.events[feed.id]?.snapshot.payload?.v == 1)
-        struct Version4Build: VersionedPayload {
-            static var currentVersion: Int { 4 }
-            var v: Int
-        }
-        #expect(PayloadCoder.decode(Version4Build.self, from: data.events[feed.id]?.event.payload) != nil, "an older build reads it")
+        #expect(bottle?.madeUpML == 120)
+        #expect(bottle?.ml == 90)
+        #expect(data.events[feed.id]?.snapshot.payload?.v == 5)
     }
 
-    @Test func aFeedAddedAsRunningNeverHoldsAMadeUpAmount() {
+    @Test func aFeedAddedAsRunningKeepsItsMadeUpAmount() {
         var data = HouseholdData()
         let id = data.add(kind: .feed, babyID: baby, startedAt: start,
-                          payload: EventPayload(feed: FeedDetails(bottles: [Bottle(milk: .formula, ml: 60, madeUpML: 90)])),
+                          payload: EventPayload(feed: FeedDetails(bottles: [Bottle(milk: .formula, madeUpML: 90)])),
                           by: parentA, timeZoneID: "Europe/London", now: start)
-        #expect(data.events[id]?.snapshot.payload?.feed?.bottles.first?.madeUpML == nil)
-        #expect(data.events[id]?.snapshot.payload?.v == 1)
+        #expect(data.events[id]?.snapshot.payload?.feed?.bottles.first?.madeUpML == 90)
+        #expect(data.events[id]?.snapshot.payload?.v == 5)
     }
 
     @Test func thePhoneListsTheNewTap() {

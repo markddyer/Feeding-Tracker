@@ -108,10 +108,10 @@ struct LastFeedWidgetView: View {
                 // A button can't ask anything: the details panel opens in the app instead.
                 button("Finish feed", FinishFeedIntent(asksDetails: false))
             } else if entry.bottleOnly {
-                button("Formula", StartFeedIntent(milk: .formula), spoken: "Start a formula bottle")
-                button("Expressed", StartFeedIntent(milk: .expressed), spoken: "Start an expressed milk bottle")
+                button("Formula", StartFeedIntent(milk: .formula, asksAmount: false), spoken: "Start a formula bottle")
+                button("Expressed", StartFeedIntent(milk: .expressed, asksAmount: false), spoken: "Start an expressed milk bottle")
             } else {
-                button("Start feed", StartFeedIntent(milk: nil))
+                button("Start feed", StartFeedIntent(milk: nil, asksAmount: false))
             }
         }
     }

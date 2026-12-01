@@ -35,7 +35,9 @@ public enum WatchAction: Codable, Hashable, Sendable {
 
     /// A bottle: during this parent's feed while it has none (the phone's Bottle), or after it
     /// finished, of a kind not logged yet ("Add to this feed"), with its amount when one was chosen.
-    case addBottle(feedID: String, bottleID: String, milk: MilkKind, ml: Int?)
+    /// `madeUp`: a bottle during a feed, with its made-up amount asked first (`21-made-up-at-start.md`),
+    /// sent only to a phone that lists `madeUpAtStart`.
+    case addBottle(feedID: String, bottleID: String, milk: MilkKind, ml: Int?, madeUp: Int? = nil)
     /// A side not logged yet, after the feed finished.
     case addSide(feedID: String, side: BreastSide)
     /// A bottle's amount.
@@ -117,7 +119,7 @@ public struct WatchActionRequest: Codable, Hashable, Sendable, Identifiable {
             id
         case .pooDetails(let id, _, _):
             id
-        case .addBottle(let id, _, _, _), .addSide(let id, _), .amount(let id, _, _), .justFinished(let id, _),
+        case .addBottle(let id, _, _, _, _), .addSide(let id, _), .amount(let id, _, _), .justFinished(let id, _),
              .earlierFeed(let id, _), .amounts(let id, _, _, _):
             id
         case .claimNight(let night), .askNight(let night), .declineAsk(let night, _), .withdrawAsk(let night, _),
@@ -207,10 +209,14 @@ public enum WatchCapability {
     /// Live pumping (`20-live-pumping.md`, PU4): start, side, finish and discard. A watch whose
     /// phone doesn't list it keeps its "pumping just done" screen.
     public static let runningPump = "runningPump"
+    /// The made-up amount asked before a bottle feed starts, and before a bottle is added during a
+    /// feed (`21-made-up-at-start.md`): the `madeUp` of `start` and `addBottle`. A watch whose phone
+    /// doesn't list it starts at once and asks both amounts at Finish.
+    public static let madeUpAtStart = "madeUpAtStart"
 
     /// Everything this version understands.
     public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends,
-                             bottleAmounts, runningPump]
+                             bottleAmounts, runningPump, madeUpAtStart]
 }
 
 extension WatchActionRequest {
@@ -308,7 +314,7 @@ extension HouseholdData {
                   event.kind != .sleep || event.endedAt == nil else { return .refused }
             if !undoAdd(id, now: now) { delete(id, by: me, now: max(now, event.startedAt)) }
             outcome = .applied
-        case .addBottle(let id, let bottleID, let milk, let ml):
+        case .addBottle(let id, let bottleID, let milk, let ml, let madeUp):
             guard let feed = events[id]?.snapshot, feed.event.isLiveFeed else { return .refused }
             let details = feed.payload?.feed ?? FeedDetails()
             guard !details.bottles.contains(where: { $0.id == bottleID }) else { return .unchanged }
@@ -319,8 +325,11 @@ extension HouseholdData {
             } else {
                 guard !details.bottles.contains(where: { $0.milk == milk }) else { return .refused }
             }
+            // A made-up amount only on a bottle during the feed (asked before it was added); after
+            // Finish, the two amounts come together (`amounts`).
+            let madeUp = feed.event.endedAt == nil ? BottleAmounts.madeUp(madeUp) : nil
             outcome = editFeedDetails(id, by: me, now: max(at, feed.event.startedAt)) {
-                $0.bottles.append(Bottle(id: bottleID, milk: milk, ml: ml.map { min(300, max(5, $0)) }))
+                $0.bottles.append(Bottle(id: bottleID, milk: milk, ml: ml.map { min(300, max(5, $0)) }, madeUpML: madeUp))
             }
         case .addSide(let id, let side):
             guard let feed = events[id]?.snapshot, feed.event.isLiveFeed, feed.event.endedAt != nil else { return .refused }
@@ -344,8 +353,9 @@ extension HouseholdData {
                   let bottle = feed.payload?.feed?.bottles.first(where: { $0.id == bottleID }),
                   BottleAmounts.taken(madeUp: madeUp, left: left) != nil else { return .refused }
             if bottle.madeUpML == madeUp, bottle.leftML == left { return .unchanged }
-            // A running feed never gets them, so an older build can always finish it (Codex review
-            // of the plan, 2): the watch's Finish, sent another way, may not be here yet.
+            // What was left is known only after Finish: the watch's Finish, sent another way, may
+            // not be here yet. (A made-up amount alone comes with the start or the bottle,
+            // `21-made-up-at-start.md`.)
             guard feed.event.endedAt != nil else { return .waiting }
             // Only onto a bottle still waiting for its amount taken.
             guard bottle.ml == nil else { return .refused }
@@ -604,8 +614,9 @@ extension WatchState {
             if let index = state.pumps?.firstIndex(where: { $0.id == id }) { state.pumps?[index].side = side }
         case .finishPump(let id, _, _), .discardPump(let id):
             state.pumps?.removeAll { $0.id == id }
-        case .addBottle(let id, let bottleID, let milk, let ml):
-            let bottle = Bottle(id: bottleID, milk: milk, ml: ml)
+        case .addBottle(let id, let bottleID, let milk, let ml, let madeUp):
+            let bottle = Bottle(id: bottleID, milk: milk, ml: ml,
+                                madeUpML: state.running?.id == id ? BottleAmounts.madeUp(madeUp) : nil)
             if state.running?.id == id, state.running?.bottles.contains(where: { $0.id == bottleID }) == false {
                 state.running?.bottles.append(bottle)
             }

@@ -54,6 +54,10 @@ struct WatchStartFeedIntent: AppIntent {
     @Parameter(title: "Bottle")
     var milk: MilkChoice?
 
+    /// The bottle's made-up amount, asked before the feed starts (`21-made-up-at-start.md`).
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
     init() {}
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -248,10 +252,12 @@ enum WatchVoice {
 
     /// A bottle's amount, read back, sent after `after` and only while the phone's last word has
     /// it empty (Codex review of doc 15, 2). Returns the tap, or a note for Siri's reply.
+    /// `known`: the made-up amount given when the feed started (`21-made-up-at-start.md`): only
+    /// "Was it all gone?" and what was left are asked.
     private static func sendAmount(_ parameter: IntentParameter<Int?>, madeUp: IntentParameter<Int?>, left: IntentParameter<Int?>,
                                    feedID: String, bottleID: String, milk: MilkKind,
                                    state: WatchState, after: String, given: Int? = nil, givenMadeUp: Int? = nil,
-                                   givenLeft: Int? = nil) async throws -> (tap: String?, note: String?, ml: Int?) {
+                                   givenLeft: Int? = nil, known: Int? = nil) async throws -> (tap: String?, note: String?, ml: Int?) {
         func saved() -> Int? {
             let latest = link.shown
             let bottles = (latest?.running?.id == feedID ? latest?.running?.bottles : nil)
@@ -261,10 +267,11 @@ enum WatchVoice {
         }
         // Made up, then all gone or how much left (FP8), with a phone that takes both; a saved
         // Shortcut's `ml`, or an older phone, keeps the one question (Codex review of the plan, 6, 8).
-        if given == nil || givenMadeUp != nil, state.understands(WatchCapability.bottleAmounts) {
-            let leftGiven = givenLeft ?? givenMadeUp.flatMap { made in given.map { made - $0 } }
+        let known = givenMadeUp == nil ? known : nil
+        if given == nil || givenMadeUp != nil || known != nil, state.understands(WatchCapability.bottleAmounts) {
+            let leftGiven = givenLeft ?? (givenMadeUp ?? known).flatMap { made in given.map { made - $0 } }
             guard let pair = try await SiriAmounts.ask(madeUp: madeUp, left: left, milk: milk, givenMadeUp: givenMadeUp,
-                                                       givenLeft: leftGiven) else {
+                                                       givenLeft: leftGiven, known: known) else {
                 return (nil, SiriText.amountNotSaved, nil)
             }
             if let ml = saved() { return (nil, SiriText.amountAlreadySaved(ml, milk), nil) }
@@ -302,9 +309,17 @@ enum WatchVoice {
             guard let said = try? await intent.$milk.requestValue(IntentDialog(stringLiteral: SiriText.whichMilk)) else { return "" }
             milk = said.kind
         }
+        // The made-up amount first, then the feed (`21-made-up-at-start.md`, MU1 B), with a phone
+        // that takes it. Going quiet, Cancel or two noes still start the feed, with no amount, as
+        // on the phone: nothing said is lost.
+        var amount: Int?
+        if let milk, state.understands(WatchCapability.madeUpAtStart) {
+            amount = try? await SiriAmount.askMadeUp(intent.$madeUp, milk: milk, given: intent.madeUp)
+        }
         let now = Date()
-        let tap = link.send(.start(feedID: UUID().uuidString, bottle: milk, bottleID: UUID().uuidString), now: now)
-        let said = GlanceText.said(.started(id: "", at: now, bottle: milk), me: "", names: [:], timeZoneID: state.timeZoneID, now: now)
+        let tap = link.send(.start(feedID: UUID().uuidString, bottle: milk, bottleID: UUID().uuidString, madeUp: amount), now: now)
+        var said = GlanceText.said(.started(id: "", at: now, bottle: milk), me: "", names: [:], timeZoneID: state.timeZoneID, now: now)
+        if let amount { said += " " + SiriText.madeUpNote(amount) }
         return await answer(tap, said)
     }
 
@@ -322,8 +337,9 @@ enum WatchVoice {
             for question in VoiceLog.questions(for: details, bottleOnly: bottleOnly) {
                 switch question {
                 case .amount(let bottleID, let milk):
+                    let known = details.bottles.first { $0.id == bottleID }?.madeUpML
                     let sent = try await sendAmount(intent.$ml, madeUp: intent.$madeUp, left: intent.$left, feedID: running.id, bottleID: bottleID, milk: milk,
-                                                    state: state, after: taps.last!)
+                                                    state: state, after: taps.last!, known: known)
                     if let tap = sent.tap {
                         taps.append(tap)
                         if let index = details.bottles.firstIndex(where: { $0.id == bottleID }) {
@@ -382,9 +398,18 @@ enum WatchVoice {
         case .noFeed: return SiriText.noFeed
         case .feed(let id):
             let finished = state.running?.id != id
-            // The bottle goes first, so going quiet at the amount keeps it (Codex review, 6).
+            // A bottle during a feed: its made-up amount first (`21-made-up-at-start.md`); going
+            // quiet still adds the bottle, with none. After a feed, the bottle goes first, so going
+            // quiet at the amount keeps it (Codex review, 6).
+            var madeUp: Int?
+            if !finished, state.understands(WatchCapability.madeUpAtStart) {
+                madeUp = try? await SiriAmount.askMadeUp(intent.$madeUp, milk: milk, given: intent.madeUp)
+                // Finished meanwhile: the phone keeps no made-up amount alone on a finished feed,
+                // so Siri doesn't say one (outside review, 5).
+                if link.shown?.running?.id != id { madeUp = nil }
+            }
             let bottleID = UUID().uuidString
-            var taps = [link.sendFeedExtra(.addBottle(feedID: id, bottleID: bottleID, milk: milk, ml: nil), feedID: id)]
+            var taps = [link.sendFeedExtra(.addBottle(feedID: id, bottleID: bottleID, milk: milk, ml: nil, madeUp: madeUp), feedID: id)]
             var note: String?
             var ml: Int?
             if finished {
@@ -402,7 +427,7 @@ enum WatchVoice {
                 }
             }
             let start = finished ? state.lastFeed?.start ?? now : state.running?.startedAt ?? now
-            let said = SiriText.bottleAdded(ml: ml, milk: milk, feedStart: start, timeZoneID: state.timeZoneID)
+            let said = SiriText.bottleAdded(ml: ml, madeUp: madeUp, milk: milk, feedStart: start, timeZoneID: state.timeZoneID)
             return await answer(taps, [said, note].compactMap { $0 }.joined(separator: " "))
         }
     }

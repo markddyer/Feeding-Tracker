@@ -300,14 +300,14 @@ struct EventEditor: View {
     }
 
     /// A bottle's wheels (FP5 of `18-feeds-per-kilo.md`). With a made-up amount: "Made up" and
-    /// "Left" side by side, the amount taken being the difference (0 kept). Without one: today's
-    /// single wheel for the amount taken, and "Add how much was made up". The wheels' "Not set"
-    /// takes an amount off again.
+    /// "Left" side by side, the amount taken being the difference (0 kept); on a running feed,
+    /// "Made up" alone, as what was left comes after Finish (`21-made-up-at-start.md`). Without one:
+    /// today's single wheel for the amount taken, and "Add how much was made up". The wheels' "Not
+    /// set" takes an amount off again.
     @ViewBuilder
     private func bottleWheels(_ bottle: Bottle, index: Int) -> some View {
         let milk = HomeText.milkName(bottle.milk).lowercased()
-        // Only on a finished feed: a running feed never holds a made-up amount (outside review, 4).
-        if let madeUp = bottle.madeUpML, finished {
+        if let madeUp = bottle.madeUpML {
             HStack(spacing: 8) {
                 VStack(spacing: 2) {
                     Text("Made up").feedText(.label).foregroundStyle(Theme.textMuted)
@@ -318,6 +318,9 @@ struct EventEditor: View {
                         if newMadeUp == 0 {
                             // Made-up amount taken off: the amount taken stays as it was.
                             bottles[index].madeUpML = nil
+                        } else if bottles[index].ml == nil {
+                            // No amount taken yet (a running feed, or Finish not answered): it stays so.
+                            bottles[index].madeUpML = newMadeUp
                         } else {
                             // What was left stays, within the new amount.
                             let left = min(bottles[index].leftML ?? 0, newMadeUp)
@@ -327,21 +330,25 @@ struct EventEditor: View {
                         draft.payload?.feed?.bottles = bottles
                     }, label: "Amount of \(milk) made up", allowsNotSet: true)
                 }
-                VStack(spacing: 2) {
-                    Text("Left").feedText(.label).foregroundStyle(Theme.textMuted)
-                    Picker("Amount of \(milk) left", selection: Binding {
-                        bottle.leftML ?? 0
-                    } set: { left in
-                        draft.payload?.feed?.bottles[index].ml = madeUp - min(left, madeUp)
-                    }) {
-                        // The bottle's own amount left too, when it isn't a step (Siri takes any).
-                        ForEach(Array(Set([0] + LeftWheel.amounts(madeUp: madeUp) + [bottle.leftML ?? 0])).sorted(), id: \.self) { amount in
-                            Text(amount == 0 ? "None" : "\(amount) ml").feedText(.body)
+                if finished {
+                    VStack(spacing: 2) {
+                        Text("Left").feedText(.label).foregroundStyle(Theme.textMuted)
+                        Picker("Amount of \(milk) left", selection: Binding {
+                            bottle.ml == nil ? Self.leftNotSet : bottle.leftML ?? 0
+                        } set: { left in
+                            draft.payload?.feed?.bottles[index].ml = left == Self.leftNotSet ? nil : madeUp - min(left, madeUp)
+                        }) {
+                            // "Not set" while the amount taken isn't known (asked at Finish). The
+                            // bottle's own amount left too, when it isn't a step (Siri takes any).
+                            let steps = Array(Set([0] + LeftWheel.amounts(madeUp: madeUp) + [bottle.leftML ?? 0])).sorted()
+                            ForEach((bottle.ml == nil ? [Self.leftNotSet] : []) + steps, id: \.self) { amount in
+                                Text(amount == Self.leftNotSet ? "Not set" : amount == 0 ? "None" : "\(amount) ml").feedText(.body)
+                            }
                         }
+                        .pickerStyle(.wheel)
+                        .frame(height: 130)
+                        .clipped()
                     }
-                    .pickerStyle(.wheel)
-                    .frame(height: 130)
-                    .clipped()
                 }
             }
         } else {
@@ -350,14 +357,15 @@ struct EventEditor: View {
             } set: { ml in
                 draft.payload?.feed?.bottles[index].ml = ml == 0 ? nil : ml
             }, label: "Amount of \(milk)", allowsNotSet: true)
-            if finished {
             Button {
                 let data = AppModel.shared.store.data
                 let last = lastMadeUpAmount(data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: bottle.milk)
                 // Never less than was taken, so what was left starts at the difference.
                 let madeUp = max(AmountWheel.start(last), bottle.ml ?? 0)
                 draft.payload?.feed?.bottles[index].madeUpML = madeUp
-                if draft.payload?.feed?.bottles[index].ml == nil { draft.payload?.feed?.bottles[index].ml = madeUp }
+                // A finished feed's bottle with no amount yet is taken as all gone; a running
+                // feed's waits for Finish.
+                if finished, draft.payload?.feed?.bottles[index].ml == nil { draft.payload?.feed?.bottles[index].ml = madeUp }
             } label: {
                 Label("Add how much was made up", systemImage: "plus.circle")
                     .feedText(.subheadline)
@@ -367,9 +375,11 @@ struct EventEditor: View {
             .buttonStyle(.plain)
             .foregroundStyle(Theme.text)
             .accessibilityIdentifier("addMadeUp")
-            }
         }
     }
+
+    /// The Left wheel's "Not set": the amount taken isn't known yet.
+    private static let leftNotSet = -1
 
     /// A new bottle, with its amount wheel open.
     private func addBottle(_ milk: MilkKind) {

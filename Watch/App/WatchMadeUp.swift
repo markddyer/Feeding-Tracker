@@ -6,7 +6,8 @@ import SwiftUI
 /// main button, with the amount) or "Some left", which opens "How much left?" (up to what was
 /// made up) with Save. Nothing is sent until one of those, so a bottle never gets one amount
 /// without the other. Only with a phone that lists `bottleAmounts`; otherwise the watch asks the
-/// amount taken, as before.
+/// amount taken, as before. `known`: the made-up amount given when the feed started
+/// (`21-made-up-at-start.md`, MU2 A): the flow opens at "Any left?", and Back still changes it.
 struct WatchMadeUpFlow: View {
     let milk: MilkKind
     let start: Int
@@ -16,11 +17,13 @@ struct WatchMadeUpFlow: View {
     @State private var madeUp: Int?
     @State private var someLeft = false
 
-    init(milk: MilkKind, start: Int, noneTitle: String = "Done", done: @escaping (_ madeUp: Int?, _ left: Int?) -> Void) {
+    init(milk: MilkKind, start: Int, known: Int? = nil, noneTitle: String = "Done",
+         done: @escaping (_ madeUp: Int?, _ left: Int?) -> Void) {
         self.milk = milk
         self.start = start
         self.noneTitle = noneTitle
         self.done = done
+        _madeUp = State(initialValue: known)
         #if FEEDING_DEV
         // `-sampleWatch amount -watchScreen anyLeft` (or `someLeft`): the second and third screens.
         if WatchSamples.screen == "anyLeft" || WatchSamples.screen == "someLeft" { _madeUp = State(initialValue: start) }
@@ -81,4 +84,13 @@ struct WatchAnyLeftScreen: View {
         }
         .padding(.horizontal, WatchPageMargins.current.side)
     }
+}
+
+/// A bottle waiting for its made-up amount before it starts: a new feed's (`feedID` nil) or a
+/// bottle's added to this parent's running feed (`21-made-up-at-start.md`).
+struct WatchStartAmount: Equatable {
+    let milk: MilkKind
+    let feedID: String?
+    /// A new feed's question goes after 10 minutes (`StartAmountQuestion`).
+    var openedAt = Date()
 }

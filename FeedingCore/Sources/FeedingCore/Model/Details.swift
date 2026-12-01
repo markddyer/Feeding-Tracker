@@ -75,6 +75,13 @@ public enum BottleAmounts {
         guard (1...largest).contains(madeUp), (0...madeUp).contains(left) else { return nil }
         return madeUp - left
     }
+
+    /// A made-up amount given at the start of a feed (`21-made-up-at-start.md`), or nil when there
+    /// is none or it doesn't fit: the bottle then starts with no amount, and Finish asks both.
+    public static func madeUp(_ ml: Int?) -> Int? {
+        guard let ml, (1...largest).contains(ml) else { return nil }
+        return ml
+    }
 }
 
 /// The details of a feed: any mix of breast segments and bottles.

@@ -166,6 +166,19 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// The made-up amount before a bottle starts (`21-made-up-at-start.md`): Home's wheel for a new
+    /// feed and for a bottle during a feed, by day, at night and at the largest text.
+    func testMadeUpAtStart() {
+        let start = ["-homeStartAmount", "formula"]
+        let during = ["-sampleFeedInProgress", "YES", "-homeStartAmount", "expressed"]
+        for look in ["automatic", "alwaysNight"] {
+            audit(launch(start, look: look), "start amount \(look)")
+            audit(launch(during, look: look), "bottle during a feed amount \(look)")
+        }
+        audit(launch(start, largeText: true), "start amount large text")
+        report()
+    }
+
     /// The keepsake book (`19-keepsake-book.md`): its screen, with the previews and the themes, by
     /// day, at night and at the largest text.
     func testKeepsake() {

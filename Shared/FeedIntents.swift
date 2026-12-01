@@ -52,7 +52,10 @@ enum ControlBottle: String, AppEnum {
 }
 
 /// "Start feed" from Siri, a shortcut, the Action Button or Spotlight. On a bottle-only phone,
-/// with no bottle named, Siri asks "Formula or expressed milk?", as Start feed does in the app.
+/// with no bottle named, Siri asks "Formula or expressed milk?", as Start feed does in the app;
+/// then, for a bottle, how much was made up, read back for a yes, before the feed starts
+/// (`docs/planning/21-made-up-at-start.md`, MU1 B and MU3 A). The Lock Screen widget's buttons
+/// can't ask: they pass `asksAmount: false`, and Finish asks both amounts.
 struct StartFeedIntent: AppIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start feed"
     static let description = IntentDescription("Starts a feed now. Add the sides and bottles in the app.")
@@ -64,10 +67,19 @@ struct StartFeedIntent: AppIntent, LiveActivityIntent {
     @Parameter(title: "Bottle", requestValueDialog: "Formula or expressed milk?")
     var milk: MilkChoice?
 
+    /// The bottle's made-up amount; a Shortcut may fill it, and it is read back like any other.
+    @Parameter(title: "Made up (ml)")
+    var madeUp: Int?
+
+    /// False for the Lock Screen widget's buttons: a button can't ask.
+    @Parameter(title: "Ask the amount", default: true)
+    var asksAmount: Bool
+
     init() {}
 
-    init(milk: MilkChoice?) {
+    init(milk: MilkChoice?, asksAmount: Bool = true) {
         self.milk = milk
+        self.asksAmount = asksAmount
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -77,7 +89,16 @@ struct StartFeedIntent: AppIntent, LiveActivityIntent {
         if milk == nil, QuickFeedRunner.isBottleOnly {
             throw $milk.needsValueError("Formula or expressed milk?")
         }
-        let said = await QuickFeedRunner.start(bottle: milk?.kind)
+        // The amount first, then the feed (MU1 B). Going quiet, Cancel, two noes, or a place that
+        // can't ask (a Shortcut with no one to answer, a widget button drawn before the update)
+        // still start the feed, with no amount, as "Start a feed" was said, and Finish asks both:
+        // nothing said is lost (`15-hands-free-siri.md`; outside review of doc 21, 1). Not asked
+        // while a feed runs: the start would be turned down anyway.
+        var amount: Int?
+        if let kind = milk?.kind, asksAmount, !(await QuickFeedRunner.feedRunning) {
+            amount = try? await SiriAmount.askMadeUp($madeUp, milk: kind, given: madeUp)
+        }
+        let said = await QuickFeedRunner.start(bottle: milk?.kind, madeUp: amount)
         #endif
         return .result(dialog: "\(said)")
     }

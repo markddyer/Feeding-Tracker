@@ -65,7 +65,9 @@ struct WatchAddToFeedScreen: View {
                 .id(milk)
             } else if let bottle = choices.unmeasured.first(where: { !ask.skipped.contains($0.id) }),
                       state.understands(WatchCapability.bottleAmounts) {
-                WatchMadeUpFlow(milk: bottle.milk, start: bottle.madeUpML ?? state.startMadeUp(for: bottle.milk) ?? 60) { madeUp, left in
+                // A made-up amount given at the start opens at "Any left?" (`21-made-up-at-start.md`).
+                WatchMadeUpFlow(milk: bottle.milk, start: bottle.madeUpML ?? state.startMadeUp(for: bottle.milk) ?? 60,
+                                known: bottle.madeUpML) { madeUp, left in
                     if let madeUp, let left {
                         link.sendFeedExtra(.amounts(feedID: ask.feedID, bottleID: bottle.id, madeUp: madeUp, left: left), feedID: ask.feedID)
                         link.rememberAmount(madeUp, milk: bottle.milk)
@@ -87,6 +89,10 @@ struct WatchAddToFeedScreen: View {
             } else if feed != nil, choices.sides.isEmpty, choices.milks.isEmpty, !canUndoFinish(ask) {
                 // Nothing left to ask, and no Undo to offer.
                 Color.clear.onAppear { self.ask = nil }
+            } else if let feed, choices.sides.isEmpty, choices.milks.isEmpty {
+                // Nothing left to ask, but Finish's Undo: a card saying what was logged (Parent A,
+                // 1 Dec 2026, found "Which bottle?" with nothing to choose and the times too small).
+                finishedCard(feed: feed, ask: ask)
             } else {
                 choicesPage(feed: feed, choices: choices, ask: ask)
             }
@@ -138,6 +144,82 @@ struct WatchAddToFeedScreen: View {
                 WatchBigButton(title: "Done", compact: true) { self.ask = nil }
             }
         }
+    }
+
+    /// After Finish with nothing left to ask (Parent A, 1 Dec 2026): a card in page 1's look, not
+    /// small text. The big number is the bottles' amount ("120 ml"), or the feed's length for a
+    /// breastfeed ("20m"); under it what the feed holds and its times; Done is the round button with
+    /// the feed's mark, as on the Logged card, and Undo of Finish a wide button below.
+    private func finishedCard(feed: WatchLastFeed, ask: AddToFeed) -> some View {
+        WatchPageFrame(label: "Feed finished") { metrics in
+            let palette = WatchPalette.of(look)
+            let outcome = ask.tap.flatMap { link.result(of: $0) }
+            let measured = feed.details.bottles.compactMap(\.ml)
+            let number = measured.isEmpty ? GlanceText.elapsed(feed.end.timeIntervalSince(feed.start))
+                                          : "\(measured.reduce(0, +)) ml"
+            WatchHero {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(number).watchText(.mainTime).foregroundStyle(palette.text).lineLimit(1).minimumScaleFactor(0.5)
+                    if let what = Self.summary(feed.details, amounts: measured.isEmpty) {
+                        Text(what).watchText(.note).foregroundStyle(palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    Text("\(state.clock(feed.start)) to \(state.clock(feed.end))").watchText(.note)
+                        .foregroundStyle(palette.textMuted).lineLimit(1).minimumScaleFactor(0.7)
+                    if outcome == .refused {
+                        Text("Not saved").watchText(.note).foregroundStyle(palette.primary)
+                    } else if ask.tap != nil, outcome == nil || outcome == .waiting {
+                        Text("Waiting for iPhone").watchText(.hint).foregroundStyle(palette.textMuted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            } button: {
+                Button { self.ask = nil } label: {
+                    VStack(spacing: 2) {
+                        finishedMark(feed.details, palette: palette).frame(height: 16)
+                        Text("Done").watchText(.side)
+                    }
+                    .foregroundStyle(palette.text)
+                    .frame(width: metrics.round, height: metrics.round)
+                    .background(palette.surface, in: Circle())
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Done")
+            }
+            Spacer(minLength: 3)
+            if let end = ask.finishedAt, canUndoFinish(ask) {
+                WatchBigButton(title: "Undo", prominent: false, compact: true) {
+                    let tap = link.sendFeedExtra(.undoFinish(feedID: ask.feedID, end: end), feedID: ask.feedID)
+                    followUndo(tap, ask.feedID)
+                    self.ask = nil
+                }
+                .accessibilityLabel("Undo Finish: the feed runs again")
+            }
+        }
+    }
+
+    /// The feed's mark on Done: the bottle for a feed with one, otherwise its side.
+    @ViewBuilder
+    private func finishedMark(_ details: FeedDetails, palette: WatchPalette) -> some View {
+        if !details.bottles.isEmpty {
+            BottleShape().fill(palette.bottle).frame(width: 14, height: 14)
+        } else {
+            Image(systemName: details.breast.last?.side == .right ? "circle.righthalf.filled" : "circle.lefthalf.filled")
+                .foregroundStyle(palette.breast)
+        }
+    }
+
+    /// What a finished feed holds, in a line: "Formula", "Left, Right", "Left · Expressed". With
+    /// `amounts`, each bottle's amount too ("Formula 120 ml"), when the big number isn't it.
+    static func summary(_ details: FeedDetails, amounts: Bool = true) -> String? {
+        var parts: [String] = []
+        let sides = details.breast.map { $0.side == .left ? "Left" : "Right" }
+        if !sides.isEmpty { parts.append(sides.joined(separator: ", ")) }
+        for bottle in details.bottles {
+            let name = bottle.milk == .formula ? "Formula" : "Expressed"
+            parts.append(amounts ? bottle.ml.map { "\(name) \($0) ml" } ?? name : name)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// "Feed 22:10 to 22:30", or why there is nothing to add to.

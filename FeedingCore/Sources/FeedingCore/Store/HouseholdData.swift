@@ -254,7 +254,6 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         payload: EventPayload, by member: MemberID, doneBy: MemberID? = nil, timeZoneID: String, now: Date
     ) -> String {
         var payload = payload
-        if kind == .feed, endedAt == nil { Self.keepRunningFeedReadable(&payload) }
         var fields = EventField.fields(for: kind)
         if doneBy != nil, kind.countsAsWork { fields.insert(.doneBy) }
         for field in fields { payload.setStamp(field, FieldStamp(at: now, by: member)) }
@@ -268,14 +267,15 @@ public struct HouseholdData: Hashable, Sendable, Codable {
     }
 
     /// Starts a feed now, timed live, optionally on a side or with a bottle (for a parent who
-    /// feeds by bottle only). A sleep running now ends (the users' choice O, 17 Nov 2026: the baby
-    /// woke to feed).
+    /// feeds by bottle only), and the bottle's made-up amount when it was asked at the start
+    /// (`21-made-up-at-start.md`, MU1). A sleep running now ends (the users' choice O, 17 Nov 2026:
+    /// the baby woke to feed).
     @discardableResult
     public mutating func startFeed(id: String = UUID().uuidString, babyID: String, side: BreastSide?,
-                                   bottle: MilkKind? = nil, doneBy: MemberID? = nil,
+                                   bottle: MilkKind? = nil, madeUp: Int? = nil, doneBy: MemberID? = nil,
                                    by member: MemberID, timeZoneID: String, now: Date) -> String {
         let breast = side.map { [BreastSegment(side: $0, startedAt: now)] } ?? []
-        let bottles = bottle.map { [Bottle(milk: $0)] } ?? []
+        let bottles = bottle.map { [Bottle(milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))] } ?? []
         let id = add(id: id, kind: .feed, babyID: babyID, startedAt: now,
                      payload: EventPayload(feed: FeedDetails(breast: breast, bottles: bottles)),
                      by: member, doneBy: doneBy, timeZoneID: timeZoneID, now: now)
@@ -293,10 +293,6 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         var after = before
         change(&after)
         Self.keepSleepEnding(before: before, after: &after, by: member)
-        if after.event.kind == .feed, after.event.endedAt == nil, var payload = after.payload {
-            Self.keepRunningFeedReadable(&payload)
-            after.payload = payload
-        }
         let changed = Self.changedFields(from: before, to: after)
         guard !changed.isEmpty else { return true }
         for field in changed { after.payload?.setStamp(field, FieldStamp(at: now, by: member)) }
@@ -597,18 +593,6 @@ public struct HouseholdData: Hashable, Sendable, Codable {
     /// asleep") loses its ID, and one ended without an ID of its own (the editor) gets a new one,
     /// with the parent who ended it as "got up". Woke up and the feed rules set their own ID, which
     /// is kept. A sleep ended before wake-up IDs existed keeps none when only its time changes.
-    /// A running feed never holds a made-up amount (Codex review of the plan for
-    /// `18-feeds-per-kilo.md`, 2, and the outside review of the build, 4): an older build must always
-    /// be able to finish it, and it can't edit a version 5 entry. So a feed saved as running, or
-    /// reopened (Undo of Finish, the form's "Finished" off), drops its made-up amounts and goes back
-    /// to the version its other details need; the amounts taken stay.
-    static func keepRunningFeedReadable(_ payload: inout EventPayload) {
-        guard var feed = payload.feed, feed.hasMadeUpAmounts else { return }
-        for index in feed.bottles.indices { feed.bottles[index].madeUpML = nil }
-        payload.feed = feed
-        payload.v = payload.neededVersion
-    }
-
     static func keepSleepEnding(before: EventSnapshot, after: inout EventSnapshot, by member: MemberID) {
         guard after.event.kind == .sleep else { return }
         if after.event.endedAt == nil {

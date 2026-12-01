@@ -329,8 +329,10 @@ public enum WatchFaceStart: Hashable, Sendable {
 public enum WatchCommand: Codable, Hashable, Sendable {
     /// Start feed, with the bottle on a bottle-only watch. The watch picks both IDs. `doneBy`:
     /// "Breastfeed (Sam)" on a bottle-only watch, a breastfeed saved as Sam's at once (4B); an
-    /// older phone ignores it and starts a feed with nothing chosen.
-    case start(feedID: String, bottle: MilkKind?, bottleID: String, doneBy: MemberID? = nil)
+    /// older phone ignores it and starts a feed with nothing chosen. `madeUp`: the bottle's made-up
+    /// amount, asked before the start (`21-made-up-at-start.md`), sent only to a phone that lists
+    /// `madeUpAtStart`; an older phone ignores it and Finish asks both amounts.
+    case start(feedID: String, bottle: MilkKind?, bottleID: String, doneBy: MemberID? = nil, madeUp: Int? = nil)
     case switchSide(feedID: String, side: BreastSide)
     /// Finish, or "Finish for Sam".
     case finish(feedID: String)
@@ -663,7 +665,7 @@ extension HouseholdData {
         /// Other records the tap changed, sent at once too.
         var alsoChanged: [String] = []
         switch request.command {
-        case .start(let feedID, let bottle, let bottleID, let doneBy):
+        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp):
             id = feedID
             guard events[feedID] == nil else { return .unchanged }
             guard feedInProgress(babyID: babyID) == nil else { return .refused }
@@ -672,7 +674,9 @@ extension HouseholdData {
             let later = allEvents.contains { $0.isLiveFeed && $0.babyID == babyID && $0.startedAt > at }
             guard !later else { return .refused }
             add(id: feedID, kind: .feed, babyID: babyID, startedAt: at,
-                payload: EventPayload(feed: FeedDetails(bottles: bottle.map { [Bottle(id: bottleID, milk: $0)] } ?? [])),
+                payload: EventPayload(feed: FeedDetails(bottles: bottle.map {
+                    [Bottle(id: bottleID, milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))]
+                } ?? [])),
                 by: me, doneBy: bottle == nil ? doneBy : nil, timeZoneID: timeZoneID, now: at)
             // Start feed ends a running sleep, as in the app (the users' choice O).
             alsoChanged = endSleepForFeed(babyID: babyID, start: at, feedID: feedID, by: me, now: at)
@@ -752,13 +756,14 @@ extension WatchState {
     public func applying(_ request: WatchRequest) -> WatchState {
         var state = self
         switch request.command {
-        case .start(let feedID, let bottle, let bottleID, let doneBy):
+        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp):
             guard state.setUp, state.running == nil else { break }
             // Start feed ends a running sleep, as on the phone (the users' choice O).
             if let sleep = state.sleep, sleep.asleep, sleep.start < request.at { state.sleep?.end = request.at }
             state.previousFeedStart = state.lastFeedStart
             state.running = WatchFeed(id: feedID, startedAt: request.at, mine: true, byName: "", byColour: myColour,
-                                      side: nil, bottles: bottle.map { [Bottle(id: bottleID, milk: $0)] } ?? [],
+                                      side: nil,
+                                      bottles: bottle.map { [Bottle(id: bottleID, milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))] } ?? [],
                                       breastfeed: bottle == nil && doneBy != nil ? true : nil)
             state.lastFeedStart = max(request.at, state.lastFeedStart ?? request.at)
             if let bottle { state.lastMilk = bottle }

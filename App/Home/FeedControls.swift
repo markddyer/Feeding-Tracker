@@ -58,6 +58,9 @@ struct FeedControls: View {
         nonmutating set { detailsForID = newValue ?? "" }
     }
     @State private var choosingBottle = false
+    /// The made-up amount asked before a bottle starts (`21-made-up-at-start.md`, MU1 B): a new
+    /// feed's, or a bottle's added to this parent's running feed.
+    @State private var preparing: StartAmount?
     /// The running feed that Stop asks about removing.
     @State private var stopping: String?
     @State private var editor: EventEditor.Mode?
@@ -92,6 +95,17 @@ struct FeedControls: View {
                 } else {
                     othersFeed(feed)
                 }
+            } else if let preparing, preparing.feedID == nil,
+                      StartAmountQuestion.isOpen(openedAt: preparing.openedAt, now: facts.now) {
+                MadeUpStartPanel(milk: preparing.milk, start: startAmount(preparing.milk), confirmTitle: "Start") {
+                    self.preparing = nil
+                } confirm: { ml in
+                    // Left open past its 10 minutes (the screen redraws each minute): nothing starts.
+                    if StartAmountQuestion.isOpen(openedAt: preparing.openedAt, now: Date()) {
+                        startFeed(bottle: preparing.milk, madeUp: ml)
+                    }
+                    self.preparing = nil
+                }
             } else if let id = detailsFor, let feed = store.data.events[id]?.snapshot, feed.event.deletedAt == nil,
                       let ended = feed.event.endedAt, facts.now.timeIntervalSince(ended) < 2 * 3600 {
                 FeedDetailsPanel(feed: feed, me: me, bottleOnly: panelBottleOnly(feed)) { detailsFor = nil }
@@ -107,9 +121,21 @@ struct FeedControls: View {
             }
         }
         .confirmationDialog("Which bottle?", isPresented: $choosingBottle) {
-            Button("Expressed milk") { addBottle(.expressed) }
-            Button("Formula") { addBottle(.formula) }
+            Button("Expressed milk") { preparing = StartAmount(milk: .expressed, feedID: facts.feedInProgress?.id, openedAt: Date()) }
+            Button("Formula") { preparing = StartAmount(milk: .formula, feedID: facts.feedInProgress?.id, openedAt: Date()) }
         }
+        // A feed started or finished elsewhere meanwhile: the question goes.
+        .onChange(of: facts.feedInProgress?.id) { _, running in
+            if preparing?.feedID != running { preparing = nil }
+        }
+        #if FEEDING_DEV
+        // `-homeStartAmount formula` (or `expressed`): the wheel before a bottle starts.
+        .onAppear {
+            if let milk = UserDefaults.standard.string(forKey: "homeStartAmount").flatMap(MilkKind.init(rawValue:)) {
+                preparing = StartAmount(milk: milk, feedID: facts.feedInProgress?.id, openedAt: Date())
+            }
+        }
+        #endif
         .confirmationDialog("Remove this feed?",
                             isPresented: Binding { stopping != nil } set: { if !$0 { stopping = nil } },
                             titleVisibility: .visible, presenting: stopping) { id in
@@ -144,8 +170,9 @@ struct FeedControls: View {
         Menu {
             Section {
                 if bottleOnly {
-                    Button("Expressed milk") { startFeed(bottle: .expressed) }
-                    Button("Formula") { startFeed(bottle: .formula) }
+                    // The made-up amount first; the feed starts at Start under it (MU1 B).
+                    Button("Expressed milk") { preparing = StartAmount(milk: .expressed, feedID: nil, openedAt: Date()) }
+                    Button("Formula") { preparing = StartAmount(milk: .formula, feedID: nil, openedAt: Date()) }
                     // Saved as theirs at once, so a later change to "Who breastfeeds?" never moves it (4B).
                     if let parent = breastfeedFor {
                         Button("Breastfeed (\(parent.name))") { startFeed(bottle: nil, doneBy: parent.member) }
@@ -173,13 +200,18 @@ struct FeedControls: View {
         .accessibilityHint("Asks when: now, just finished or earlier.")
     }
 
-    private func startFeed(bottle: MilkKind?, doneBy: MemberID? = nil) {
+    private func startFeed(bottle: MilkKind?, madeUp: Int? = nil, doneBy: MemberID? = nil) {
         startTaps += 1
         // No Undo bar here: the feed has a Stop button for as long as it runs.
         store.change {
-            _ = $0.startFeed(babyID: babyID, side: nil, bottle: bottle, doneBy: doneBy, by: me,
+            _ = $0.startFeed(babyID: babyID, side: nil, bottle: bottle, madeUp: madeUp, doneBy: doneBy, by: me,
                              timeZoneID: TimeZone.current.identifier, now: Date())
         }
+    }
+
+    /// Where the made-up wheel starts: the last made-up amount of that milk (`lastMadeUpAmount`).
+    private func startAmount(_ milk: MilkKind) -> Int {
+        AmountWheel.start(lastMadeUpAmount(store.data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: milk))
     }
 
     private func logJustFinished(minutesAgo: Int) {
@@ -200,9 +232,17 @@ struct FeedControls: View {
         let suggested = facts.nextSide
         let bottles = feed.payload?.feed?.bottles ?? []
         return VStack(spacing: 8) {
-            // A bottle-only parent has no side buttons: the bottle was chosen at Start feed, and
-            // the hero shows it. A breastfeed shows them on any phone ("Breastfeed (Sam)", DD15).
-            if !bottleOnly || store.data.isBreastfeed(feed) {
+            if let preparing, preparing.feedID == feed.id {
+                // Bottle during a feed: its made-up amount first, then the bottle (MU1 B).
+                MadeUpStartPanel(milk: preparing.milk, start: startAmount(preparing.milk), confirmTitle: "Add") {
+                    self.preparing = nil
+                } confirm: { ml in
+                    addBottle(preparing.milk, madeUp: ml)
+                    self.preparing = nil
+                }
+            } else if !bottleOnly || store.data.isBreastfeed(feed) {
+                // A bottle-only parent has no side buttons: the bottle was chosen at Start feed, and
+                // the hero shows it. A breastfeed shows them on any phone ("Breastfeed (Sam)", DD15).
                 HStack(spacing: 8) {
                     ForEach(BreastSide.allCases, id: \.self) { side in
                         SideButton(mark: .side(side), title: side == .left ? "Left" : "Right",
@@ -253,14 +293,11 @@ struct FeedControls: View {
         }
     }
 
-    private func addBottle(_ milk: MilkKind) {
+    private func addBottle(_ milk: MilkKind, madeUp: Int) {
         guard let feed = facts.feedInProgress else { return }
+        let me = me
         change(feed, message: milk == .formula ? "Formula bottle added" : "Expressed milk bottle added") {
-            $0.edit(feed.id, by: me, now: Date()) { snapshot in
-                var details = snapshot.payload?.feed ?? FeedDetails()
-                details.bottles.append(Bottle(milk: milk))
-                snapshot.payload?.feed = details
-            }
+            $0.addRunningBottle(feed.id, milk: milk, madeUp: madeUp, by: me, now: Date()) != nil
         }
     }
 
@@ -291,6 +328,61 @@ struct FeedControls: View {
             data.discardFeed(id, by: me, now: Date())
         }
         if detailsFor == id { detailsFor = nil }
+    }
+}
+
+/// A bottle waiting for its made-up amount before it starts: a new feed's (`feedID` nil) or a
+/// bottle's added to this parent's running feed. A new feed's question goes after 10 minutes
+/// (`StartAmountQuestion`).
+struct StartAmount: Equatable {
+    let milk: MilkKind
+    let feedID: String?
+    let openedAt: Date
+}
+
+/// "How much formula made up?" before a bottle starts (`21-made-up-at-start.md`, MU1 B): the wheel
+/// at the last made-up amount, Cancel, and Start (Add, for a bottle during a feed) with the amount.
+/// The feed starts, or the bottle is added, only at that tap; Cancel starts nothing. Finish then
+/// asks only "Any left in the bottle?" (`AmountQuestion` with the amount known, MU2 A).
+struct MadeUpStartPanel: View {
+    let milk: MilkKind
+    let confirmTitle: String
+    let cancel: () -> Void
+    let confirm: (Int) -> Void
+    @State private var ml: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(milk: MilkKind, start: Int, confirmTitle: String, cancel: @escaping () -> Void, confirm: @escaping (Int) -> Void) {
+        self.milk = milk
+        self.confirmTitle = confirmTitle
+        self.cancel = cancel
+        self.confirm = confirm
+        _ml = State(initialValue: start)
+    }
+
+    var body: some View {
+        let title = "How much \(HomeText.milkName(milk).lowercased()) made up?"
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(title).feedText(.label).foregroundStyle(Theme.textMuted)
+                AmountWheel(ml: $ml, label: title)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.smallButton))
+            }
+            // At the accessibility text sizes the two stack, as Home's other buttons do.
+            let stacked = typeSize.isAccessibilitySize
+            (stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
+                BigButton(title: "Cancel", prominent: false, action: cancel)
+                    .frame(maxWidth: stacked ? .infinity : 120)
+                    .accessibilityLabel(confirmTitle == "Start" ? "Cancel, start nothing" : "Cancel, add no bottle")
+                    .accessibilityIdentifier("startAmountCancel")
+                BigButton(title: confirmTitle, prominent: true, mark: .bottle, amount: "\(ml) ml") { confirm(ml) }
+                    .accessibilityLabel("\(confirmTitle), \(ml) millilitres made up")
+                    .accessibilityIdentifier("startAmountConfirm")
+            }
+        }
+        .padding(14)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.tile))
     }
 }
 
@@ -391,8 +483,8 @@ struct FeedDetailsPanel: View {
 /// "How much made up?" on the wheel, then "Any left in the bottle?": "All gone" saves it all as
 /// taken; "Some left" opens "How much left?" and Save ("took 90 ml"). Nothing is saved until one of
 /// those, so a bottle never gets one amount without the other (Codex review of the plan, 4). Done
-/// closes the panel with no amount, as before. A made-up amount already saved (Siri was stopped at
-/// "Any left?") starts at that question.
+/// closes the panel with no amount, as before. A made-up amount already saved (asked when the feed
+/// started, `21-made-up-at-start.md`, MU2 A) starts at that question.
 private struct AmountQuestion: View {
     let milk: MilkKind
     let savedMadeUp: Int?

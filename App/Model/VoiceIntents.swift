@@ -155,8 +155,11 @@ enum VoiceRunner {
             for question in model.store.data.voiceQuestions(for: feed, bottleOnly: QuickFeedRunner.isBottleOnly) {
                 switch question {
                 case .amount(let bottleID, let milk):
+                    // A made-up amount given at the start is not asked again (`21-made-up-at-start.md`).
+                    let known = model.store.data.events[feed.id]?.snapshot.payload?.feed?.bottles
+                        .first { $0.id == bottleID }?.madeUpML
                     if let note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml, givenMadeUp: intent.madeUp, givenLeft: intent.left,
-                                                       feedID: feed.id, bottleID: bottleID, milk: milk) {
+                                                       knownMadeUp: known, feedID: feed.id, bottleID: bottleID, milk: milk) {
                         notes.append(note)
                     }
                 case .sides:
@@ -201,18 +204,21 @@ enum VoiceRunner {
 
     /// A bottle's amounts by voice (FP8): made up, then all gone or how much left, saved together
     /// and only while the bottle is still empty. A saved Shortcut that gives `ml` (the amount
-    /// taken) keeps today's one question (Codex review of `18-feeds-per-kilo.md`, 8).
+    /// taken) keeps today's one question (Codex review of `18-feeds-per-kilo.md`, 8). `knownMadeUp`:
+    /// the amount given when the feed started (`21-made-up-at-start.md`): only what was left is asked.
     private static func askAmounts(_ madeUp: IntentParameter<Int?>, _ left: IntentParameter<Int?>, legacy: IntentParameter<Int?>,
-                                   given: Int?, givenMadeUp: Int? = nil, givenLeft: Int? = nil,
+                                   given: Int?, givenMadeUp: Int? = nil, givenLeft: Int? = nil, knownMadeUp: Int? = nil,
                                    feedID: String, bottleID: String, milk: MilkKind) async throws -> String? {
         // A Shortcut that gives only the amount taken keeps today's one question; one that gives a
-        // made-up amount uses it, with what was left (or the difference from the amount taken).
-        if given != nil, givenMadeUp == nil {
+        // made-up amount uses it, with what was left (or the difference from the amount taken). With
+        // the made-up amount known, an amount taken given is what was left's difference.
+        let known = givenMadeUp == nil ? knownMadeUp : nil
+        if given != nil, givenMadeUp == nil, known == nil {
             return try await askAmount(legacy, feedID: feedID, bottleID: bottleID, milk: milk, given: given)
         }
-        let leftGiven = givenLeft ?? zip2(givenMadeUp, given).map { $0 - $1 }
+        let leftGiven = givenLeft ?? zip2(givenMadeUp ?? known, given).map { $0 - $1 }
         guard let pair = try await SiriAmounts.ask(madeUp: madeUp, left: left, milk: milk, givenMadeUp: givenMadeUp,
-                                                   givenLeft: leftGiven) else { return SiriText.amountNotSaved }
+                                                   givenLeft: leftGiven, known: known) else { return SiriText.amountNotSaved }
         let gap = AppModel.shared.store.data.voiceAmountGap(feedID: feedID, bottleID: bottleID)
         guard gap.present else { return SiriText.amountNotSaved }
         if let saved = gap.ml { return SiriText.amountAlreadySaved(saved, milk) }
@@ -251,20 +257,36 @@ enum VoiceRunner {
         case .noFeed:
             return SiriText.noFeed
         case .feed(let id):
-            guard let feed = model.store.data.events[id]?.event else { return SiriText.noFeed }
-            // The bottle is saved first, so going quiet at the amount keeps it (Codex review, 6).
+            guard var feed = model.store.data.events[id]?.event else { return SiriText.noFeed }
+            // A bottle during a feed: its made-up amount first, as in the app
+            // (`21-made-up-at-start.md`, MU1 B); going quiet or Cancel still adds the bottle, with
+            // no amount, so nothing said is lost. After a feed, the bottle is saved first, so going
+            // quiet at the amount keeps it (Codex review, 6).
+            var madeUp: Int?
+            var asked: Int?
+            if feed.endedAt == nil {
+                asked = try? await SiriAmount.askMadeUp(intent.$madeUp, milk: milk, given: intent.madeUp)
+                madeUp = asked
+                // Finished meanwhile (the other phone, the watch): the bottle goes on as after a
+                // feed, with both amounts asked, the one said given back for a yes (outside review, 5).
+                if let now = model.store.data.events[id]?.event, now.endedAt != nil {
+                    feed = now
+                    madeUp = nil
+                }
+            }
             let bottleID = UUID().uuidString
-            guard apply(.addBottle(feedID: id, bottleID: bottleID, milk: milk, ml: nil)) == .applied else {
+            guard apply(.addBottle(feedID: id, bottleID: bottleID, milk: milk, ml: nil, madeUp: madeUp)) == .applied else {
                 await QuickFeedRunner.settle()
                 return SiriText.noFeed
             }
             await QuickFeedRunner.settleSoon()
-            // A bottle during a feed has its amount asked at Finish, as in the app.
+            // A bottle during a feed has what was left asked at Finish, as in the app.
             var note: String?
             var ml: Int?
             if feed.endedAt != nil {
                 do {
-                    note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml, givenMadeUp: intent.madeUp, givenLeft: intent.left,
+                    note = try await askAmounts(intent.$madeUp, intent.$left, legacy: intent.$ml, given: intent.ml,
+                                                givenMadeUp: intent.madeUp ?? asked, givenLeft: intent.left,
                                                 feedID: id, bottleID: bottleID, milk: milk)
                 } catch {
                     note = SiriText.amountNotSaved
@@ -272,7 +294,7 @@ enum VoiceRunner {
                 ml = model.store.data.voiceAmountGap(feedID: id, bottleID: bottleID).ml
             }
             await QuickFeedRunner.settle()
-            let said = SiriText.bottleAdded(ml: ml, milk: milk, feedStart: feed.startedAt, timeZoneID: timeZoneID)
+            let said = SiriText.bottleAdded(ml: ml, madeUp: madeUp, milk: milk, feedStart: feed.startedAt, timeZoneID: timeZoneID)
             return [said, note].compactMap { $0 }.joined(separator: " ")
         }
     }

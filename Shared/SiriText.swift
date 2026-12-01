@@ -27,6 +27,16 @@ enum SiriText {
     }
 
     static let wasItAllGone = "Was it all gone?"
+
+    /// Finish, when the made-up amount was given at the start (`21-made-up-at-start.md`, MU2 A).
+    static func madeUpWasItAllGone(_ ml: Int, _ milk: MilkKind) -> String {
+        "\(ml) ml of \(milkName(milk)) made up. Was it all gone?"
+    }
+
+    /// After "Start a feed" with the amount: "120 ml made up."
+    static func madeUpNote(_ ml: Int) -> String {
+        "\(ml) ml made up."
+    }
     static let howMuchLeft = "How much was left, in ml?"
 
     static func leftIsThatRight(_ ml: Int) -> String {
@@ -99,8 +109,10 @@ enum SiriText {
     static let noMedicines = "There are no medicines on your list. Add one in Little Log's Settings."
 
     /// "Add a bottle" saved: "60 ml of formula added to the 03:10 feed."
-    static func bottleAdded(ml: Int?, milk: MilkKind, feedStart: Date, timeZoneID: String) -> String {
+    static func bottleAdded(ml: Int?, madeUp: Int? = nil, milk: MilkKind, feedStart: Date, timeZoneID: String) -> String {
         let time = GlanceText.clock(feedStart, timeZoneID: timeZoneID)
+        // A bottle during a feed, with its made-up amount (`21-made-up-at-start.md`).
+        if ml == nil, let madeUp { return "\(upperFirst(milkName(milk))) added to the \(time) feed, \(madeUp) ml made up." }
         guard let ml else { return "\(upperFirst(milkName(milk))) added to the \(time) feed, with no amount." }
         return "\(ml) ml of \(milkName(milk)) added to the \(time) feed."
     }

@@ -38,6 +38,9 @@ struct WatchHomeView: View {
     @State private var earlierAsk: Date?
     /// Bottle during this parent's feed: which milk.
     @State private var bottleAsk: String?
+    /// The made-up amount before a bottle feed starts, or before a bottle is added during a feed
+    /// (`21-made-up-at-start.md`, MU1 B, MU3 A), with a phone that lists `madeUpAtStart`.
+    @State private var startAmount: WatchStartAmount?
     /// Tonight's choices, from page 3 (step 3).
     @State private var tonightOpen = false
     /// The "Last night" card screen (AI insights step 4, design D16 B).
@@ -69,6 +72,8 @@ struct WatchHomeView: View {
         _justFinishedAsk = State(initialValue: WatchSamples.screen == "justFinished")
         _earlierAsk = State(initialValue: WatchSamples.screen == "earlierFeed" ? Date() : nil)
         _bottleAsk = State(initialValue: WatchSamples.screen == "bottle" ? "sample" : nil)
+        // `-watchScreen startAmount`: the made-up amount before a formula bottle starts.
+        _startAmount = State(initialValue: WatchSamples.screen == "startAmount" ? WatchStartAmount(milk: .formula, feedID: nil) : nil)
         #endif
     }
 
@@ -113,6 +118,8 @@ struct WatchHomeView: View {
         // still running and the tap handled, so the amount question goes (engineering review of
         // "who does what", A2).
         .onChange(of: link.shown) { _, shown in
+            // A feed started, finished or removed elsewhere: the made-up question for it goes.
+            if let ask = startAmount, shown?.running?.id != ask.feedID { startAmount = nil }
             guard let question, shown?.running?.id == question.feedID else { return }
             let finishWaiting = link.saved.pending.contains {
                 if case .finish(let id) = $0.command { return id == question.feedID }
@@ -389,11 +396,36 @@ struct WatchHomeView: View {
                 tonightOpen = false
                 if let choice { night(choice, tonight) }
             }
+        } else if let ask = startAmount, let state,
+                  ask.feedID != nil || StartAmountQuestion.isOpen(openedAt: ask.openedAt, now: now) {
+            // "How much formula made up?", then the feed starts (or the bottle is added) at Start
+            // (Add); Back starts nothing (MU1 B).
+            WatchAmountPicker(title: "How much \(ask.milk == .formula ? "formula" : "expressed milk") made up?",
+                              start: state.startMadeUp(for: ask.milk) ?? 60, noneTitle: "Back",
+                              saveTitle: ask.feedID == nil ? "Start" : "Add",
+                              noneSpoken: ask.feedID == nil ? "Back, start nothing" : "Back, add no bottle") { ml in
+                startAmount = nil
+                guard let ml else { return }
+                if let feedID = ask.feedID {
+                    guard link.shown?.running?.id == feedID else { return }
+                    link.sendFeedExtra(.addBottle(feedID: feedID, bottleID: UUID().uuidString, milk: ask.milk, ml: nil, madeUp: ml),
+                                       feedID: feedID)
+                } else {
+                    // Left open past its 10 minutes, or a feed started meanwhile: nothing starts.
+                    guard StartAmountQuestion.isOpen(openedAt: ask.openedAt, now: Date()), link.shown?.running == nil else { return }
+                    link.send(.start(feedID: UUID().uuidString, bottle: ask.milk, bottleID: UUID().uuidString, madeUp: ml))
+                }
+            }
+            .id("startAmount")
         } else if let feedID = bottleAsk {
             WatchBottleChoiceScreen { milk in
                 bottleAsk = nil
                 guard let milk else { return }
-                link.sendFeedExtra(.addBottle(feedID: feedID, bottleID: UUID().uuidString, milk: milk, ml: nil), feedID: feedID)
+                if link.shown?.understands(WatchCapability.madeUpAtStart) == true {
+                    startAmount = WatchStartAmount(milk: milk, feedID: feedID)
+                } else {
+                    link.sendFeedExtra(.addBottle(feedID: feedID, bottleID: UUID().uuidString, milk: milk, ml: nil), feedID: feedID)
+                }
             }
         } else if let question, let state, state.understands(WatchCapability.bottleAmounts) {
             // Made up, then "Any left?" (`18-feeds-per-kilo.md`, FP8), with a phone that takes both.
@@ -420,7 +452,12 @@ struct WatchHomeView: View {
                   now.timeIntervalSince(tap) < WatchFaceStart.questionLifetime {
             WatchMilkPage(state: state, tappedAt: tap) { milk in
                 if let milk {
-                    link.send(.start(feedID: UUID().uuidString, bottle: milk, bottleID: UUID().uuidString), now: tap)
+                    if state.understands(WatchCapability.madeUpAtStart) {
+                        // The made-up amount first; the feed starts at its Start (MU1 B).
+                        startAmount = WatchStartAmount(milk: milk, feedID: nil)
+                    } else {
+                        link.send(.start(feedID: UUID().uuidString, bottle: milk, bottleID: UUID().uuidString), now: tap)
+                    }
                 }
                 milkAsk = nil
             } breastfeed: {

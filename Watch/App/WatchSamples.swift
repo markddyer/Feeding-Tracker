@@ -34,6 +34,11 @@ enum WatchSamples {
         // side logged, so it asks Right, Formula and Expressed.
         state.lastFeed = WatchLastFeed(id: "sample-last", start: lastFeed, end: lastFeed.addingTimeInterval(20 * 60),
                                        details: FeedDetails(breast: [BreastSegment(side: .left)]), mine: true)
+        // `-sampleLastFeed bottle`: a formula bottle with both amounts, so "Add to this feed" has
+        // nothing left to ask and shows its "Feed finished" card (with `-sampleWatch bottleOnly`).
+        if UserDefaults.standard.string(forKey: "sampleLastFeed") == "bottle" {
+            state.lastFeed?.details = FeedDetails(bottles: [Bottle(milk: .formula, ml: 120, madeUpML: 120)])
+        }
         state.medicines = [WatchMedicine(name: "Vitamin D", lastGiven: now.addingTimeInterval(-12 * 3600))]
         state.lastBath = now.addingTimeInterval(-26 * 3600)
         state.me = MemberID(rawValue: "sample-alex")
