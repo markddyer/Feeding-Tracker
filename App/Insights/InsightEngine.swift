@@ -466,7 +466,7 @@ final class InsightEngine {
             if InsightQuestions.readsNeedsHelpNow(json) {
                 return .helpNow(forParent: InsightQuestions.readsTopic(json) == .feelings)
             }
-            guard let answer = InsightQuestions.read(json) else {
+            guard let answer = InsightQuestions.read(json, for: job.request) else {
                 note = InsightCards.unreadableNote
                 continue
             }

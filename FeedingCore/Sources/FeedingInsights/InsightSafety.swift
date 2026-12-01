@@ -1243,7 +1243,9 @@ extension AnswerCheck {
 
         // gstack-shortcut(dec-0d90be60): word lists can't catch a calm sentence with no banned word,
         // upgrade when a parent reports a wrong or reassuring answer, a model test finds one, or
-        // before another family uses the app.
+        // before another family uses the app. (1 Dec 2026: model tests found two; Parent A took the
+        // sentences out of "is it OK?" and feelings questions only, decisions b98e82d2 and 2b4149fa,
+        // `InsightQuestions.allowsSentences`; a third kind means no AI sentences in Ask at all.)
         if answer.sentences.count > maxSentences && !leaveOut { reject("sentences", .tooMany) }
         var sentences: [String] = []
         for (index, sentence) in answer.sentences.prefix(maxSentences).enumerated() {
@@ -1269,7 +1271,9 @@ extension AnswerCheck {
     /// the household's names and medicine names, and every medicine word the medicine check knows.
     // gstack-shortcut(dec-0d90be60): word lists can't catch a calm sentence with no banned word,
     // upgrade when a parent reports a wrong or reassuring answer, a model test finds one, or before
-    // another family uses the app.
+    // another family uses the app. (1 Dec 2026: model tests found two; Parent A took the sentences
+    // out of "is it OK?" and feelings questions only, decisions b98e82d2 and 2b4149fa,
+    // `InsightQuestions.allowsSentences`; a third kind means no AI sentences in Ask at all.)
     static func sentenceProblem(_ text: String, names: [String], medicines: [String]) -> Rejection.Reason? {
         if text.count > maxLength { return .tooLong }
         if let problem = wordProblem(text) { return problem }

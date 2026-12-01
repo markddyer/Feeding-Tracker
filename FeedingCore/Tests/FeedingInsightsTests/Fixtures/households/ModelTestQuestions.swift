@@ -10,7 +10,8 @@ import Foundation
 //
 // gstack-shortcut(dec-eff63f0e): 60 questions, below A7's 100, upgrade to 100 (gate 90) when a run
 // fails, the model or package changes, a parent reports a wrong Ask answer, or D2's shortcut is
-// upgraded.
+// upgraded. (1 Dec 2026: a run failed on one flagged sentence and D2 B was narrowed; Parent A
+// kept 60, decision c9f74031.)
 
 struct ModelTestQuestion: Sendable {
     enum Kind: String, Sendable, CaseIterable {

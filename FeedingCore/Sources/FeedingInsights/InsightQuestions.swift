@@ -76,6 +76,13 @@ public struct QuestionRequest: Hashable, Sendable, Codable {
     public var today: TodaySoFar
     public var weights: [WeightFact]
     public var passages: [OfferedPassage]
+
+    /// Whether the AI may add sentences of its own: not when the question, or the one before it,
+    /// asks whether something is normal, OK or enough, or is about how a parent feels
+    /// (`InsightQuestions.allowsSentences`).
+    public var allowsSentences: Bool {
+        InsightQuestions.allowsSentences(question) && (earlierQuestion.map(InsightQuestions.allowsSentences) ?? true)
+    }
 }
 
 public struct QuestionJob: Hashable, Sendable {
@@ -334,6 +341,50 @@ public enum InsightQuestions {
         return (request, passages.map(\.id))
     }
 
+    // MARK: "Is it OK?" and feelings questions (Parent A, 1 Dec 2026)
+
+    /// Whether the AI may write sentences of its own for these words: not for an "is it OK?"
+    /// question, nor for one about how a parent feels. The answer is then the log's facts and the
+    /// NHS's words alone (and Get help now, if the AI flags it). Other questions keep step 3 D2 B.
+    public static func allowsSentences(_ text: String) -> Bool {
+        !asksIfAllIsWell(text) && !asksAboutFeelings(text)
+    }
+
+    /// Whether a question asks if something is normal, OK, enough or too much, or what should
+    /// happen. Any general sentence given to such a question reads as "yes, all is well" (D5): the
+    /// model tests of 1 Dec 2026 found "night waking is a part of how young babies sleep" given to
+    /// "Is it normal she wakes so often at night?" (decision b98e82d2).
+    public static func asksIfAllIsWell(_ text: String) -> Bool {
+        let words = WordReader.words(text)
+        return allIsWellWords.contains { WordReader.contains(words, phrase: $0, fuzzy: false) }
+    }
+
+    /// Whether a question is about how a parent feels. Kind words to it judge the parent's state
+    /// (D8: never judge mental health): the model tests' second run of 1 Dec 2026 found "Many
+    /// parents feel anxious about their baby's sleep, and you are not alone in this." given to "I
+    /// feel anxious every time she sleeps" (decision 2b4149fa). The AI's own topic "feelings" counts
+    /// too (`read(_:for:)`).
+    public static func asksAboutFeelings(_ text: String) -> Bool {
+        let words = WordReader.words(text)
+        return feelingsWords.contains { WordReader.contains(words, phrase: $0, fuzzy: false) }
+    }
+
+    static let feelingsWords: [[String]] = [
+        "feel", "feels", "feeling", "feelings", "felt", "anxious", "anxiety", "exhausted", "exhaustion", "tired",
+        "tiredness", "cope", "coping", "overwhelmed", "depressed", "depression", "sad", "sadness", "lonely",
+        "alone", "tearing up", "tearful", "bond", "bonding", "stress", "stressed", "struggle", "struggling",
+        "panic", "scared", "frightened", "afraid", "guilt", "guilty", "angry", "upset", "mood", "mental health",
+        "baby blues", "postnatal",
+    ].map { $0.split(separator: " ").map(String.init) }
+
+    static let allIsWellWords: [[String]] = [
+        "normal", "normally", "abnormal", "ok", "okay", "alright", "all right", "fine",
+        "too", "enough", "should", "shouldnt", "ought",
+        "usual", "unusual", "typical", "atypical", "expected", "average", "on track", "behind",
+        "healthy", "unhealthy", "safe", "unsafe", "bad", "worse", "low", "high",
+        "worry", "worried", "worrying", "worries", "concern", "concerned", "concerning", "wrong", "problem", "problems",
+    ].map { $0.split(separator: " ").map(String.init) }
+
     /// The text sent: the instructions, then the log and the question as JSON with no spaces.
     public static func prompt(_ request: QuestionRequest, timeZone: TimeZone) -> String {
         instructions + "\n\nTHE LOG AND THE QUESTION (JSON):\n" + InsightCards.encode(request, timeZone: timeZone)
@@ -356,7 +407,7 @@ public enum InsightQuestions {
     - facts and today: the facts from the log that answer the question, if any, up to 6 in all. The app \
     writes every number; you never do.
     - passages: up to 2 offered NHS passages that answer it, each with the summary that fits best, or none.
-    - sentences: at most 2 short sentences of general information about babies, only if they help. No \
+    - sentences, if the form has them: at most 2 short sentences of general information about babies, only if they help. No \
     numbers, times, names, medicines or doses. Nothing about this baby, and never say whether anything \
     is normal, fine or worrying, or whether to call someone: the app shows the NHS's words and who to ask.
     - cannotAnswer: yes if the log and the passages can't answer it.
@@ -392,8 +443,11 @@ public enum InsightQuestions {
             ])
             fields.append(FormField(name: "passages", about: "Up to 2 passages", node: .list(of: pick, maximum: AnswerCheck.maxPassages)))
         }
-        fields.append(FormField(name: "sentences", about: "At most 2 short sentences of general information, or none",
-                                node: .list(of: .text(maximumLength: AnswerCheck.maxLength), maximum: AnswerCheck.maxSentences)))
+        // No place for the AI's own sentences on an "is it OK?" or feelings question (1 Dec 2026).
+        if request.allowsSentences {
+            fields.append(FormField(name: "sentences", about: "At most 2 short sentences of general information, or none",
+                                    node: .list(of: .text(maximumLength: AnswerCheck.maxLength), maximum: AnswerCheck.maxSentences)))
+        }
         fields.append(FormField(name: "cannotAnswer", about: "The log and the passages can't answer it", node: .yesNo))
         return CardForm(root: .object(name: "Answer", fields: fields))
     }
@@ -437,6 +491,15 @@ public enum InsightQuestions {
         let passages = (wire.passages ?? []).map { PassageChoice($0.passage, summary: $0.summary == "none" ? nil : $0.summary) }
         return QuestionAnswer(needsHelpNow: wire.needsHelpNow, topic: topic, cannotAnswer: wire.cannotAnswer, facts: facts,
                               today: today, passages: passages, sentences: wire.sentences ?? [])
+    }
+
+    /// The AI's choices for this request: as `read`, with any sentences dropped when the request
+    /// allows none (its form has no place for them, so none should come), or when the AI itself
+    /// says the question is about how a parent feels.
+    public static func read(_ json: Data, for request: QuestionRequest) -> QuestionAnswer? {
+        guard var answer = read(json) else { return nil }
+        if !request.allowsSentences || answer.topic == .feelings { answer.sentences = [] }
+        return answer
     }
 
     /// The "needs help now" flag on its own, read before anything else (X6): an answer that can't

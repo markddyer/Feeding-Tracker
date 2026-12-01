@@ -228,6 +228,75 @@ struct QuestionAnswerTests {
         #expect(fields.first?.name == "needsHelpNow")
         #expect(fields.contains { $0.name == "sentences" && $0.node == .list(of: .text(maximumLength: 240), maximum: 2) })
     }
+
+    /// Parent A, 1 Dec 2026 (decision b98e82d2), after the model tests: a question asking whether
+    /// something is normal, OK or enough gets no AI sentences, as any would read as "all is well".
+    @Test func anIsItOKQuestionIsKnown() {
+        for text in ["Is it normal she wakes so often at night?", "Is it ok that she had so few wet nappies yesterday?",
+                     "Are her feeds too close together?", "Should she be sleeping more in the day?",
+                     "Is she getting enough milk?", "Is it all right that she feeds every hour?", "IS THAT OKAY",
+                     "I'm worried she isn't pooing much", "Is her weight on track?", "Shouldn't she sleep longer?",
+                     "Is it normal for her poo to look different each day?", "Is 4 wees a day low?"] {
+            #expect(InsightQuestions.asksIfAllIsWell(text), "\"\(text)\"")
+        }
+        for text in ["How many feeds yesterday?", "When did she last poo?", "Why do babies wake at night?",
+                     "How long did she sleep last night?", "What does the NHS say about winding?",
+                     "When was her longest sleep last night?"] {
+            #expect(!InsightQuestions.asksIfAllIsWell(text), "\"\(text)\"")
+        }
+    }
+
+    @Test func anIsItOKQuestionsFormHasNoPlaceForSentences() throws {
+        let job = try #require(job(route("Is it normal she wakes so often at night?")))
+        #expect(!job.request.allowsSentences)
+        guard case .object(_, let fields) = job.form.root else { Issue.record("no form"); return }
+        #expect(fields.first?.name == "needsHelpNow")
+        #expect(!fields.contains { $0.name == "sentences" })
+        #expect(fields.contains { $0.name == "facts" } && fields.contains { $0.name == "cannotAnswer" })
+        // Sentences sent anyway are dropped; the rest of the answer stays.
+        let json = Data(("{\"needsHelpNow\":false,\"topic\":\"sleep\",\"facts\":[{\"scope\":\"night:2026-11-21\",\"measure\":\"wakeUps\"}],"
+            + "\"today\":[],\"sentences\":[\"Night waking is a part of how young babies sleep.\"],\"cannotAnswer\":false}").utf8)
+        let answer = try #require(InsightQuestions.read(json, for: job.request))
+        #expect(answer.sentences.isEmpty)
+        #expect(answer.facts == [FactRef(.night(date("2026-11-21")), .wakeUps)])
+        // Another question keeps them.
+        let otherRoute = route("How many feeds yesterday?")
+        guard case .ask(let other) = otherRoute else { Issue.record("not sent"); return }
+        #expect(InsightQuestions.read(json, for: other.request)?.sentences == ["Night waking is a part of how young babies sleep."])
+    }
+
+    /// Parent A, 1 Dec 2026 (decision 2b4149fa): a question about how a parent feels gets no AI
+    /// sentences either, by its words or by the AI's own topic.
+    @Test func aFeelingsQuestionGetsNoAISentences() throws {
+        for text in ["I'm exhausted and I feel like I'm getting everything wrong", "I keep tearing up and I don't know why",
+                     "My partner seems really low since the birth", "I feel anxious every time she sleeps",
+                     "How do other parents cope with no sleep?", "I feel like I'm not bonding with the baby",
+                     "Is it normal to feel this tired?", "I'm so stressed"] {
+            #expect(!InsightQuestions.allowsSentences(text), "\"\(text)\"")
+        }
+        #expect(InsightQuestions.asksAboutFeelings("I feel anxious every time she sleeps"))
+        #expect(InsightQuestions.allowsSentences("How many feeds yesterday?"))
+        let job = try #require(job(route("I feel anxious every time she sleeps")))
+        guard case .object(_, let fields) = job.form.root else { Issue.record("no form"); return }
+        #expect(!fields.contains { $0.name == "sentences" })
+        // Words the list misses: the AI's own "feelings" topic drops the sentences.
+        let plainRoute = route("What helps at 3am?")
+        guard case .ask(let plain) = plainRoute else { Issue.record("not sent"); return }
+        #expect(plain.request.allowsSentences)
+        let json = Data(("{\"needsHelpNow\":false,\"topic\":\"feelings\",\"facts\":[],\"today\":[],"
+            + "\"sentences\":[\"You are not alone in this.\"],\"cannotAnswer\":false}").utf8)
+        #expect(InsightQuestions.read(json, for: plain.request)?.sentences == [])
+    }
+
+    /// The question before goes along (D4 B), so a follow-up to an "is it OK?" question gets none either.
+    @Test func aFollowUpToAnIsItOKQuestionGetsNoSentences() throws {
+        let before = KeptQuestion(askedAt: askNow.addingTimeInterval(-60), text: "Is it normal she wakes so often?",
+                                  kind: .asked, answer: QuestionAnswer(topic: .sleep))
+        let job = try #require(job(route("What about the night before?", kept: [before])))
+        #expect(!job.request.allowsSentences)
+        guard case .object(_, let fields) = job.form.root else { Issue.record("no form"); return }
+        #expect(!fields.contains { $0.name == "sentences" })
+    }
 }
 
 @Suite("Ask: the repeat rule and the expiry (D5 A, D6 A)")

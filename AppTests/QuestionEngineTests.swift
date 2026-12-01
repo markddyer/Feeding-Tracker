@@ -49,6 +49,19 @@ struct QuestionEngineTests {
         #expect(checked.lines.first == "8 feeds logged yesterday.")
     }
 
+    /// Parent A, 1 Dec 2026 (decision b98e82d2): an "is it OK?" question's form has no place for the
+    /// AI's sentences, and any that come back anyway are dropped; the log's facts stay.
+    @Test func anIsItOKQuestionKeepsNoAISentences() async throws {
+        let job = try #require(job("Is it normal she feeds so often?"))
+        _ = try InsightEngine.schema(job.form)
+        let answerer = FixedAnswerer(.success(Self.good))
+        let result = await ask(job, answerer)
+        guard case .answered(let answer) = result else { Issue.record("\(result)"); return }
+        #expect(answerer.calls == 1)
+        #expect(answer.sentences.isEmpty)
+        #expect(answer.facts == [FactRef(.day(PlainDate("2026-11-21")!), .feeds)])
+    }
+
     /// Step 4 Y2: a phone locked (or the app left) before a call sends nothing: the question shows
     /// "Stopped when the phone locked", never an answer made with the app closed (D13).
     @Test func aLockedPhoneSendsNothing() async throws {
