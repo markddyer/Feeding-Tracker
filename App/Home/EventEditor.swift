@@ -184,7 +184,8 @@ struct EventEditor: View {
         return data.duplicatePairs(babyID: babyID).first { $0.kept == id }.flatMap { data.events[$0.duplicate]?.snapshot }
     }
 
-    /// "Logged on both phones": the copy's details, and "They were two feeds" to show both again.
+    /// "Logged on both phones": the copy's details, and "These were 2 separate feeds" to show both
+    /// again.
     private func loggedTwiceSection(id: String, copy: EventSnapshot) -> some View {
         let zone = AppModel.shared.store.data.householdSettings.timeZone
         let who = RowPerson(copy.event.loggedBy).spoken
@@ -193,11 +194,9 @@ struct EventEditor: View {
             Text("\(who.capitalizedFirst) also logged it, at \(time).")
                 .feedText(.subheadline)
             FeedChips(snapshot: copy, detailed: true)
-            Button("They were two feeds") {
+            SeparateEntriesButton(kind: .feed) {
                 AppModel.shared.store.change { $0.markDistinct(id, copy.id, by: me, now: Date()) }
             }
-            .feedText(.smallButton)
-            .tint(Theme.text)
         } header: {
             header("Logged on both phones")
         } footer: {

@@ -14,6 +14,30 @@ final class WhoDidWhatFlowTests: XCTestCase {
         #endif
     }
 
+    /// The last feed, logged on both phones: its form's "These were 2 separate feeds" is a real
+    /// button, and a tap shows both again, so the form's "Logged on both phones" goes (Parent A,
+    /// 2 Dec 2026).
+    func testTheSeparateButtonShowsBothAgain() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sampleData", "YES", "-sampleDataFresh", "YES", "-sampleDuplicate", "YES",
+                               "-setup.disclaimerSeen", "YES", "-setup.inviteOffered", "YES",
+                               "-setup.permissionsAsked", "YES", "-setup.feedingStyle", "breastAndBottle",
+                               "-openScreen", "editLastFeed"]
+        app.launch()
+        // The section is below the screen at first, and the form makes its rows only when they show.
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 8), "the feed's form")
+        let separate = app.buttons["These were 2 separate feeds"]
+        for _ in 0..<5 where !(separate.exists && separate.isHittable) { app.swipeUp() }
+        XCTAssertTrue(separate.waitForExistence(timeout: 3), "the form says the feed was logged on both phones")
+        XCTAssertTrue(separate.isHittable, "a real button, not a line of text")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "separate-button"
+        shot.lifetime = .keepAlways
+        add(shot)
+        separate.tap()
+        XCTAssertTrue(separate.waitForNonExistence(timeout: 3), "both feeds show again, so the button goes")
+    }
+
     func testANumberOpensItsListAndARowOpensItsEditor() {
         let app = XCUIApplication()
         app.launchArguments = ["-sampleData", "YES", "-sampleDataFresh", "YES", "-sampleWeek", "YES",

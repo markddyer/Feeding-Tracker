@@ -733,19 +733,28 @@ private struct DockLabel: View {
 
 // MARK: - Panels
 
-/// "Change time": quick choices before the time logged, or any time on the wheel.
+/// "Change time": quick choices before the time logged, or any time on the wheel. Save names the
+/// time it saves and how far that is ("Save · 13:25", "4h 05m earlier"), and a move of an hour or
+/// more asks first (Parent A's choice C, 2 Dec 2026: a slip of the wheel's hours moved a nappy
+/// from about 17:25 to 13:25, where it was hidden as one logged on both phones).
 struct ChangeTimeSheet: View {
     let change: TimeChange
     let me: MemberID
     let zone: TimeZone
     @Environment(\.dismiss) private var dismiss
     @State private var time: Date
+    /// The time waiting on "Move it to 13:25?".
+    @State private var asking: Date?
+    /// The wheel's range, fixed when the panel opens: a range read from the clock at each redraw
+    /// turned the wheel's hours by itself in the tap tests (2 Dec 2026).
+    @State private var range: ClosedRange<Date>
 
     init(change: TimeChange, me: MemberID, zone: TimeZone) {
         self.change = change
         self.me = me
         self.zone = zone
         _time = State(initialValue: change.at)
+        _range = State(initialValue: change.at.addingTimeInterval(-24 * 3600)...max(Date(), change.at))
     }
 
     var body: some View {
@@ -759,33 +768,56 @@ struct ChangeTimeSheet: View {
             HStack(spacing: 8) {
                 ForEach([5, 10, 20, 30], id: \.self) { minutes in
                     DetailChoice(title: CareText.minutesEarlier(minutes), swatch: nil, chosen: false) {
-                        save(change.at.addingTimeInterval(-Double(minutes) * 60))
+                        check(change.at.addingTimeInterval(-Double(minutes) * 60))
                     }
                     .accessibilityLabel("\(minutes) minutes earlier")
                 }
             }
-            DatePicker("Time", selection: $time, in: change.at.addingTimeInterval(-24 * 3600)...max(Date(), change.at),
-                       displayedComponents: [.hourAndMinute])
+            // The whole wheel, never cut to a smaller frame: a cut wheel's hidden top and bottom
+            // still take taps, so a tap on "10 min earlier" turned the hours 4 rows back
+            // instead (Parent A's nappy, 17:25 to 13:25, 2 Dec 2026).
+            DatePicker("Time", selection: $time, in: range, displayedComponents: [.hourAndMinute])
                 .datePickerStyle(.wheel)
                 .labelsHidden()
                 .environment(\.timeZone, zone)
                 .frame(maxWidth: .infinity)
-                .frame(height: 140)
-                .clipped()
             HStack(spacing: 8) {
                 BigButton(title: "Cancel", prominent: false) { dismiss() }
                     .frame(maxWidth: 130)
-                BigButton(title: "Save", prominent: true) { save(time) }
+                let new = saved(time)
+                BigButton(title: "Save · \(clock(new))", prominent: true,
+                          hint: CareText.moveDistance(from: change.at, to: new)) { check(time) }
             }
         }
         .padding(18)
         .foregroundStyle(Theme.text)
-        .presentationDetents([.height(430)])
+        .presentationDetents([.height(510)])
         .presentationBackground(Theme.background)
+        .alert(CareText.bigMoveQuestion(clock(asking ?? change.at)),
+               isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+               presenting: asking) { new in
+            Button("Move it") { save(new) }
+            Button("Cancel", role: .cancel) {}
+        } message: { new in
+            Text(CareText.bigMoveDetail(from: change.at, to: new))
+        }
     }
 
     private func clock(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
+    }
+
+    /// The time `CareLog.apply` saves: never after now.
+    private func saved(_ time: Date) -> Date { min(time, Date()) }
+
+    /// Saves at once, or asks first when the move is an hour or more.
+    private func check(_ time: Date) {
+        let new = saved(time)
+        if abs(new.timeIntervalSince(change.at)) >= CareText.changeTimeAsksFrom {
+            asking = new
+        } else {
+            save(new)
+        }
     }
 
     private func save(_ new: Date) {

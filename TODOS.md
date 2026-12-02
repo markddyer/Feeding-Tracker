@@ -21,3 +21,9 @@ Work put off on purpose, with why. Each item names where it was decided.
   - **Cons:** one more choice in a panel used at 3am; a new swatch colour in `DESIGN.md`.
   - **Context:** the colour list is `PooColour.known` (`FeedingCore/Sources/FeedingCore/Model/Details.swift`); the poo panel is in `App/Home/CareTiles.swift` and the watch's poo details screen. Start with the colour, its swatch and words, then the tests in `MoreThanFeedsTests`.
   - **Depends on:** nothing. Build it before step 2 (the daily card), so the card can show the NHS poo page beside it. Effort S (human ~3h / CC ~20 min). See `docs/planning/12-ai-insights-gauntlet.md`, R9.
+
+## Wheels cut to a smaller frame (Parent A's D4 A, 2 Dec 2026)
+
+- **The bottle-amount wheels show only part of themselves** (`AmountWheel` in `App/Design/Components.swift`, `LeftWheel` in `App/Home/FeedControls.swift`, the "Left" picker in `App/Home/EventEditor.swift`, each `.frame(height: 130).clipped()`).
+  - **Why:** a cut wheel is still its full height for touches. Its hidden top and bottom catch taps meant for the buttons above and below it, and turn the wheel instead. On 2 Dec 2026 this moved a nappy from about 17:25 to 13:25: a tap on Change time's "10 min earlier" turned the hours 4 rows back. Build 20 fixed the Change time wheel (`ChangeTimeSheet`, the whole wheel). The bottle wheels are untested: a tap on Start, Finish or Done just under one might change the amount.
+  - **Next:** a tap test for each that taps the button nearest the wheel many times and checks the amount, then the whole wheel (or a wheel that takes touches only where it shows) and each panel's height checked on the 18 Pro, the folded Duo and at the largest text sizes. Effort M (human ~1 day / CC ~1h). Planned for build 21.

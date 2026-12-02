@@ -327,7 +327,8 @@ struct CareEditor: View {
         return data.careDuplicatePairs(babyID: babyID).first { $0.kept == id }.flatMap { data.events[$0.duplicate]?.snapshot }
     }
 
-    /// "Logged on both phones": who else logged it, and "They were two" to show both again.
+    /// "Logged on both phones": who else logged it, and "These were 2 separate nappies" (or sleeps,
+    /// baths, entries) to show both again.
     private func loggedTwiceSection(id: String, copy: EventSnapshot) -> some View {
         let zone = AppModel.shared.store.data.householdSettings.timeZone
         let who = RowPerson(copy.event.loggedBy).spoken
@@ -335,12 +336,10 @@ struct CareEditor: View {
         return Section {
             Text("\(who.capitalizedFirst) also logged it, at \(time).")
                 .feedText(.subheadline)
-            Button("They were two") {
+            SeparateEntriesButton(kind: kind) {
                 AppModel.shared.store.change { $0.markDistinct(id, copy.id, by: me, now: Date()) }
                 dismiss()
             }
-            .feedText(.smallButton)
-            .tint(Theme.text)
         } header: {
             header("Logged on both phones")
         } footer: {
@@ -390,5 +389,26 @@ struct CareEditor: View {
             }
         }
         dismiss()
+    }
+}
+
+/// "These were 2 separate nappies" as a real button, not a line of text (Parent A, 2 Dec 2026):
+/// full width, 44 points tall, the page colour on the form's row, like the Undo card's buttons.
+struct SeparateEntriesButton: View {
+    let kind: EventKind
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(CareText.separateEntries(kind))
+                .feedText(.smallButton)
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Theme.background, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(PressStyle())
     }
 }

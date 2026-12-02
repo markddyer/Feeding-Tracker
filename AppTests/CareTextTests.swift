@@ -19,6 +19,30 @@ struct CareTextTests {
         #expect(CareText.poundsAndOunces(453) == "1 lb 0 oz")
     }
 
+    /// The form's button that shows both entries of a pair again (Parent A, 2 Dec 2026).
+    @Test func theSeparateButtonNamesWhatWasLogged() {
+        #expect(CareText.separateEntries(.nappy) == "These were 2 separate nappies")
+        #expect(CareText.separateEntries(.feed) == "These were 2 separate feeds")
+        #expect(CareText.separateEntries(.sleep) == "These were 2 separate sleeps")
+        #expect(CareText.separateEntries(.bath) == "These were 2 separate baths")
+        #expect(CareText.separateEntries(.medicine) == "These were 2 separate entries")
+    }
+
+    /// Change time's Save names how far the new time is from the one logged, and a move of an hour
+    /// or more asks first (Parent A's choice C, 2 Dec 2026).
+    @Test func changeTimeSaysHowFarItMoves() {
+        let logged = Date(timeIntervalSince1970: 1_796_232_300)
+        #expect(CareText.moveDistance(from: logged, to: logged) == nil)
+        #expect(CareText.moveDistance(from: logged, to: logged.addingTimeInterval(-30)) == nil)
+        #expect(CareText.moveDistance(from: logged, to: logged.addingTimeInterval(-600)) == "10m earlier")
+        #expect(CareText.moveDistance(from: logged, to: logged.addingTimeInterval(-4 * 3600)) == "4h 00m earlier")
+        #expect(CareText.moveDistance(from: logged, to: logged.addingTimeInterval(65 * 60)) == "1h 05m later")
+        #expect(CareText.bigMoveQuestion("13:25") == "Move it to 13:25?")
+        #expect(CareText.bigMoveDetail(from: logged, to: logged.addingTimeInterval(-4 * 3600))
+                == "That is 4h 00m earlier than it was logged.")
+        #expect(CareText.changeTimeAsksFrom == 3600)
+    }
+
     @Test func aTypedWeightIsReadInKilograms() {
         #expect(CareText.grams(fromKilograms: "3.85") == 3850)
         #expect(CareText.grams(fromKilograms: "3,85 kg") == 3850)

@@ -77,6 +77,84 @@ final class UndoCardFlowTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Wee and poo logged'")).firstMatch.exists)
     }
 
+    /// Change time's "10 min earlier" moves the nappy 10 minutes before the time logged, and no
+    /// more (Parent A, 2 Dec 2026: a wee and poo logged at about 17:25 was found at 13:25, beside
+    /// the other parent's 13:20 and hidden as one nappy logged on both phones).
+    func testChangeTimeTenMinutesEarlierMovesItTenMinutes() throws {
+        let app = launch()
+        let both = app.buttons["Log wee and poo"]
+        XCTAssertTrue(both.waitForExistence(timeout: 5))
+        both.tap()
+        XCTAssertTrue(app.buttons["Undo: remove this nappy"].waitForExistence(timeout: 3), "the details panel opened")
+        app.buttons["Brown"].tap()
+        app.buttons["Loose"].tap()
+        let change = app.buttons["Change time"]
+        XCTAssertTrue(change.waitForExistence(timeout: 4), "the card comes with Change time")
+        sleep(1) // a tap while the card slides in can be lost (1 run in 6, 2 Dec 2026)
+        change.tap()
+
+        let logged = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Logged at '")).firstMatch
+        XCTAssertTrue(logged.waitForExistence(timeout: 3), "the Change time panel opened")
+        let style = Date.FormatStyle(date: .omitted, time: .shortened)
+        let at = try style.parseStrategy.parse(String(logged.label.dropFirst("Logged at ".count)))
+        let expected = at.addingTimeInterval(-600).formatted(style)
+        app.buttons["10 minutes earlier"].tap()
+        XCTAssertTrue(logged.waitForNonExistence(timeout: 3), "the panel closes")
+
+        app.tabBars.buttons["History"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", expected + ":")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the nappy is at \(expected) in History")
+        XCTAssertTrue(row.label.lowercased().contains("wee and poo"), "the entry at \(expected) is the nappy: \(row.label)")
+    }
+
+    /// The wheel's hours turned back 2 hours: Save names the new time, and it asks "Move it to …?"
+    /// before saving; Cancel keeps the panel, "Move it" saves (Parent A's choice C, 2 Dec 2026).
+    func testAnHourOrMoreOnTheWheelAsksFirst() throws {
+        let app = XCUIApplication()
+        // A 24-hour clock, so the hour wheel reads 0 to 23 on any simulator.
+        app.launchArguments = ["-sampleData", "YES", "-sampleDataFresh", "YES",
+                               "-setup.disclaimerSeen", "YES", "-setup.inviteOffered", "YES",
+                               "-setup.permissionsAsked", "YES", "-setup.feedingStyle", "breastAndBottle",
+                               "-AppleLocale", "en_GB", "-AppleLanguages", "(en-GB)"]
+        app.launch()
+        let wee = app.buttons["Log wee"]
+        XCTAssertTrue(wee.waitForExistence(timeout: 5))
+        wee.tap()
+        let change = app.buttons["Change time"]
+        XCTAssertTrue(change.waitForExistence(timeout: 4))
+        change.tap()
+
+        let hours = app.pickerWheels.element(boundBy: 0)
+        XCTAssertTrue(hours.waitForExistence(timeout: 3), "the wheel is there")
+        let hourText = (hours.value as? String ?? "").prefix { $0.isNumber }
+        let hour = try XCTUnwrap(Int(hourText), "the hour wheel reads \(String(describing: hours.value))")
+        // Two hours back stays on today's clock only from 02:00.
+        try XCTSkipIf(hour < 2, "Two hours back would cross midnight: run after 02:00.")
+        hours.adjust(toPickerWheelValue: String(format: "%02d", hour - 2))
+
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save · '")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 3))
+        // Once the wheel has stopped, Save names how far it moves.
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '2h 00m earlier'"), object: save)
+        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed, "Save says how far: \(save.label)")
+        sleep(2)
+        XCTAssertTrue(save.label.contains("2h 00m earlier"),
+                      "the wheel stays where it was left: Save read \(save.label), the wheel \(String(describing: hours.value))")
+        save.tap()
+
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 3),
+                      "a move of 2 hours asks first; Save read \(save.label), the wheel \(String(describing: hours.value))")
+        XCTAssertTrue(alert.label.hasPrefix("Move it to "), alert.label)
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 2), "Cancel keeps the panel open")
+
+        save.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        alert.buttons["Move it"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 3), "Move it saves and closes the panel")
+    }
+
     /// The panel carries the same swap as the card (Codex 8).
     func testThePooPanelCarriesTheSwap() {
         let app = launch()

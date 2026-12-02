@@ -42,6 +42,18 @@ enum CareText {
         }
     }
 
+    /// The form's button under "Logged on both phones" that shows both entries again (Parent A,
+    /// 2 Dec 2026: "These were 2 separate nappies", not "They were two").
+    static func separateEntries(_ kind: EventKind) -> String {
+        switch kind {
+        case .feed: "These were 2 separate feeds"
+        case .nappy: "These were 2 separate nappies"
+        case .sleep: "These were 2 separate sleeps"
+        case .bath: "These were 2 separate baths"
+        default: "These were 2 separate entries"
+        }
+    }
+
     /// What the Undo bar says: "Wee logged", "Wee and poo logged".
     static func nappyLogged(wee: Bool, poo: Bool) -> String {
         "\(nappyKind(wee: wee, poo: poo).capitalizedFirst) logged"
@@ -157,4 +169,25 @@ enum CareText {
     /// "5 min earlier" for the quick choices on the Change time panel: earlier than the time
     /// logged, which may itself be earlier than now.
     static func minutesEarlier(_ minutes: Int) -> String { "\(minutes) min earlier" }
+
+    /// Change time asks first when the new time is this far from the one logged, either way: a
+    /// slip of the wheel's hours (Parent A's choice C, 2 Dec 2026, after a nappy went from about
+    /// 17:25 to 13:25).
+    static let changeTimeAsksFrom: TimeInterval = 3600
+
+    /// Under Change time's "Save · 13:25": how far that is from the time logged ("4h 05m
+    /// earlier", "10m later"); nil within the same minute.
+    static func moveDistance(from logged: Date, to new: Date) -> String? {
+        let seconds = new.timeIntervalSince(logged)
+        guard abs(seconds) >= 60 else { return nil }
+        return "\(GlanceText.elapsed(abs(seconds))) \(seconds < 0 ? "earlier" : "later")"
+    }
+
+    /// The question before a move of an hour or more: "Move it to 13:25?"
+    static func bigMoveQuestion(_ time: String) -> String { "Move it to \(time)?" }
+
+    /// Under it: "That is 4h 05m earlier than it was logged."
+    static func bigMoveDetail(from logged: Date, to new: Date) -> String {
+        "That is \(moveDistance(from: logged, to: new) ?? "the time") than it was logged."
+    }
 }
