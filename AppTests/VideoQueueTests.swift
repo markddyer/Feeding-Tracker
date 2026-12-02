@@ -60,8 +60,11 @@ struct VideoQueueTests {
                    queueFile: folder.appendingPathComponent("video-queue.json"), me: { me })
     }
 
+    /// Waits by the clock, up to 3 minutes: on GitHub's machine 1,000 short sleeps took 63 seconds and
+    /// still ended before the video was made smaller (builds 15 and 19); a re-run passed both times.
     func settled(_ videos: VideoQueue) async {
-        for _ in 0..<1_000 {
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline {
             try? await Task.sleep(for: .milliseconds(20))
             if videos.converting == nil, !videos.jobs.contains(where: { $0.isPending && !$0.handedOff && !$0.failing }) { break }
         }
