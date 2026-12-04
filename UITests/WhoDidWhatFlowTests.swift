@@ -166,7 +166,7 @@ final class WhoDidWhatFlowTests: XCTestCase {
         XCTAssertTrue(rows.firstMatch.exists, "\(parent)'s list stays open")
     }
 
-    /// On 7 days, a tap on a night's dots opens that night in the Day view.
+    /// On 7 days, a tap on a night's bar opens that night in the Day view.
     func testANightOpensInTheDayView() {
         // A `-share.range` launch setting would pin the range, so the page couldn't switch: pick
         // 7 days with a tap instead.
@@ -174,7 +174,7 @@ final class WhoDidWhatFlowTests: XCTestCase {
         let week = app.buttons["7 days"]
         XCTAssertTrue(week.waitForExistence(timeout: 8))
         week.tap()
-        let night = app.buttons.matching(NSPredicate(format: "label CONTAINS ' night: '")).firstMatch
+        let night = app.buttons.matching(NSPredicate(format: "label CONTAINS ' night, ' OR label CONTAINS ' night: '")).firstMatch
         XCTAssertTrue(night.waitForExistence(timeout: 8), "each night is a button")
         let weekday = String(night.label.prefix { $0 != " " })
         night.tap()

@@ -467,3 +467,170 @@ struct HouseholdWhoDidItTests {
         #expect(data.whoDidIt(babyID: baby, now: start).doneBy(feed)?.member == parentB)
     }
 }
+
+/// A night's jobs (`23-night-hours-and-night-jobs.md`, NJ1 B, NJ2 A, NJ5 B, NH2 A).
+@Suite("Who does what: night jobs")
+struct NightJobsTests {
+    let evening = date("2026-11-17")
+    let now = at(2026, 11, 18, 9, 0)
+
+    private func medicine(_ start: Date, by: MemberID) -> EventSnapshot {
+        shareEntry(.medicine, start, by: by, payload: EventPayload(medicine: MedicineDetails(name: "Vitamin D")))
+    }
+
+    private func pump(_ start: Date, by: MemberID) -> EventSnapshot {
+        shareEntry(.pump, start, end: start.addingTimeInterval(.minutes(20)), by: by,
+                   payload: EventPayload(pump: PumpDetails(side: .both)))
+    }
+
+    @Test func everyFeedNappyPumpSettlingAndWakeUpIsAJob() {
+        let woke = at(2026, 11, 18, 1, 0)
+        let entries = [
+            breastFeed(at(2026, 11, 17, 20, 0), id: "dayFeed", by: parentA),                          // before 21:00
+            shareEntry(.sleep, at(2026, 11, 17, 21, 30), end: at(2026, 11, 17, 23, 0), id: "s1", by: parentA,
+                       wakeID: "w1", gotUpBy: parentB),                                               // settled, then woke
+            shareEntry(.sleep, at(2026, 11, 17, 23, 10), end: woke, id: "s2", by: parentB),          // ended by the feed
+            breastFeed(woke, id: "night", by: parentA),                                              // Start feed ended s2
+            wee(at(2026, 11, 18, 1, 20), id: "n", by: parentA),
+            pump(at(2026, 11, 18, 2, 0), by: parentB),
+            medicine(at(2026, 11, 18, 2, 30), by: parentA),                                          // not a job
+        ]
+        let s = sheet(entries, breastfeeder: .member(parentB), now: now)
+        let jobs = s.nightJobs(evening)
+        #expect(jobs.map(\.kind) == [.nightSettled, .gotUpAtNight, .nightSettled, .nightFeeds, .nightNappies, .nightPumping])
+        // The breastfeed counts for the parent who breastfeeds, though the other parent logged it.
+        #expect(jobs.map(\.member) == [parentA, parentB, parentB, parentB, parentA, parentB])
+        // The wake-up the feed ended still counts as "got up", only not as a job of its own.
+        #expect(s.entries(.gotUpAtNight, range: .all).count == 2)
+        #expect(s.night(evening, jobs: true).items == jobs)
+        // Home's line keeps its feeds, nappies and every wake-up.
+        #expect(s.night(evening).items.map(\.kind) == [.gotUpAtNight, .gotUpAtNight, .nightFeeds, .nightNappies])
+    }
+
+    @Test func aWokeUpTappedOnItsOwnKeepsItsJob() {
+        let sleep = shareEntry(.sleep, at(2026, 11, 17, 22, 0), end: at(2026, 11, 18, 3, 0), by: parentA)
+        let feed = bottleFeed(at(2026, 11, 18, 3, 5), by: parentB)
+        let jobs = sheet([sleep, feed], now: now).nightJobs(evening)
+        #expect(jobs.map(\.kind) == [.nightSettled, .gotUpAtNight, .nightFeeds])
+    }
+
+    /// Codex's review: a Woke up tapped on its own keeps its job even when a feed is later logged
+    /// at that same second; the link is the wake-up ID, not the time.
+    @Test func aFeedAtTheSameMomentAsASeparateWokeUpLeavesItsJob() {
+        let woke = at(2026, 11, 18, 3, 0)
+        let sleep = shareEntry(.sleep, at(2026, 11, 17, 22, 0), end: woke, by: parentA, wakeID: "tapped", gotUpBy: parentA)
+        let jobs = sheet([sleep, bottleFeed(woke, by: parentB)], now: now).nightJobs(evening)
+        #expect(jobs.map(\.kind) == [.nightSettled, .gotUpAtNight, .nightFeeds])
+    }
+
+    @Test func aSleepEndedByAFeedIsTheFeedsJobByItsWakeUpID() {
+        let woke = at(2026, 11, 18, 3, 0)
+        let sleep = shareEntry(.sleep, at(2026, 11, 17, 22, 0), end: woke, by: parentA,
+                               wakeID: HouseholdData.feedWakeID("f"), gotUpBy: parentB)
+        let jobs = sheet([sleep, bottleFeed(woke, id: "f", by: parentB)], now: now).nightJobs(evening)
+        #expect(jobs.map(\.kind) == [.nightSettled, .nightFeeds])
+    }
+
+    /// The feed that ended the sleep is a copy folded into one logged before night started: that
+    /// trip gives no feed job this night, so the wake-up keeps its own.
+    @Test func aWakeUpKeepsItsJobWhenItsFeedCountsOnAnotherDay() {
+        let woke = at(2026, 11, 17, 21, 1)
+        let sleep = shareEntry(.sleep, at(2026, 11, 17, 19, 0), end: woke, by: parentA,
+                               wakeID: HouseholdData.feedWakeID("copy"), gotUpBy: parentB)
+        let kept = bottleFeed(at(2026, 11, 17, 20, 59), id: "kept", by: parentA)
+        let copy = bottleFeed(woke, id: "copy", by: parentB)
+        let s = sheet([sleep, kept, copy], now: now)
+        #expect(s.hiddenCopies == ["copy"])
+        #expect(s.nightJobs(evening).map(\.kind) == [.gotUpAtNight])
+    }
+
+    /// Night hours inside one day (02:00 to 07:00, which Settings no longer offers): at 01:00
+    /// that day's night hasn't begun, so the latest is the day before's (Codex's review).
+    @Test func theLatestNightWhenTheNightDoesNotCrossMidnight() {
+        let small = DayHours(dayStart: TimeOfDay(hour: 7)!, nightStart: TimeOfDay(hour: 2)!)
+        #expect(sheet([], dayHours: small, now: at(2026, 11, 18, 1, 0)).latestNight == date("2026-11-17"))
+        #expect(sheet([], dayHours: small, now: at(2026, 11, 18, 3, 0)).latestNight == date("2026-11-18"))
+        #expect(sheet([], dayHours: small, now: at(2026, 11, 18, 14, 0)).latestNight == date("2026-11-18"))
+    }
+
+    @Test func aNappyLoggedOnBothPhonesIsOneJob() {
+        let kept = wee(at(2026, 11, 18, 2, 0), id: "k", by: parentA)
+        let copy = wee(at(2026, 11, 18, 2, 1), id: "c", by: parentB)
+        #expect(sheet([kept, copy], now: now).nightJobs(evening).count == 1)
+    }
+
+    @Test func aRunningFeedIsAlreadyAJob() {
+        var running = breastFeed(at(2026, 11, 18, 8, 50), by: parentA)
+        running.event.endedAt = nil
+        let s = sheet([running, wee(at(2026, 11, 18, 2, 0))], now: now)
+        // 08:50 is day: the running feed is no night job; a running one at night is.
+        #expect(s.nightJobs(evening).count == 1)
+        var nightFeed = breastFeed(at(2026, 11, 18, 3, 0), by: parentA)
+        nightFeed.event.endedAt = nil
+        #expect(sheet([nightFeed], now: at(2026, 11, 18, 3, 10)).nightJobs(evening).map(\.kind) == [.nightFeeds])
+    }
+
+    @Test func theNightHoursDecideTheJobs() {
+        let early = DayHours(dayStart: TimeOfDay(hour: 6)!, nightStart: TimeOfDay(hour: 20)!)
+        let entries = [wee(at(2026, 11, 17, 20, 15), id: "evening"), wee(at(2026, 11, 18, 6, 30), id: "morning")]
+        #expect(sheet(entries, dayHours: early, now: now).nightJobs(evening).flatMap(\.eventIDs) == ["evening"])
+        #expect(sheet(entries, now: now).nightJobs(evening).flatMap(\.eventIDs) == ["morning"])
+    }
+
+    @Test func bothClockChangesAndAHalfHourZone() {
+        let hours = DayHours(dayStart: TimeOfDay(hour: 6)!, nightStart: TimeOfDay(hour: 20)!)
+        // Autumn, 25 Oct 2026: 01:30 happens twice; both are Saturday night's.
+        let twice = [wee(Date(timeIntervalSince1970: 1_792_888_200), id: "bst"),   // 2026-10-25 00:30 UTC, 01:30 BST
+                     wee(Date(timeIntervalSince1970: 1_792_891_800), id: "gmt")]   // 2026-10-25 01:30 UTC, 01:30 GMT
+        let autumn = sheet(twice, dayHours: hours, now: at(2026, 10, 25, 12, 0))
+        #expect(autumn.nightJobs(date("2026-10-24")).count == 2)
+        // Spring, 29 Mar 2026: 01:00 GMT is 02:00 BST; 05:30 BST is still night.
+        let spring = sheet([wee(at(2026, 3, 29, 5, 30))], dayHours: hours, now: at(2026, 3, 29, 12, 0))
+        #expect(spring.nightJobs(date("2026-03-28")).count == 1)
+        // India, 30 minutes off the hour: 21:15 there is night by its own clock.
+        let india = TimeZone(identifier: "Asia/Kolkata")!
+        let kolkata = sheet([wee(at(2026, 11, 17, 21, 15, in: india))], zone: india, now: at(2026, 11, 18, 9, 0, in: india))
+        #expect(kolkata.nightJobs(evening).count == 1)
+    }
+
+    @Test func theLatestNightIsTheOneThatHasBegun() {
+        let friday = date("2026-12-04")
+        let thursday = date("2026-12-03")
+        #expect(sheet([], now: at(2026, 12, 4, 14, 0)).latestNight == thursday)
+        #expect(sheet([], now: at(2026, 12, 4, 2, 0)).latestNight == thursday)
+        #expect(sheet([], now: at(2026, 12, 4, 21, 0)).latestNight == friday)
+        #expect(sheet([], now: at(2026, 12, 4, 0, 0)).latestNight == thursday)
+        let early = DayHours(dayStart: TimeOfDay(hour: 6)!, nightStart: TimeOfDay(hour: 20)!)
+        #expect(sheet([], dayHours: early, now: at(2026, 12, 4, 20, 30)).latestNight == friday)
+        #expect(sheet([], dayHours: early, now: at(2026, 12, 4, 19, 59)).latestNight == thursday)
+        // The clock set back an hour, to 20:59: the night that began is gone again.
+        #expect(sheet([], now: at(2026, 12, 4, 20, 59)).latestNight == thursday)
+    }
+
+    @Test func theNightsRangeEndsAtTheLatestNight() {
+        let range = ShareRange.lastNights(ending: date("2026-12-03"), count: 7)
+        let today = date("2026-12-04")
+        #expect(range.contains(date("2026-12-03"), today: today))
+        #expect(range.contains(date("2026-11-27"), today: today))
+        #expect(!range.contains(date("2026-11-26"), today: today))
+        #expect(!range.contains(today, today: today))
+    }
+
+    @Test func settingsOffersNightHoursEveryQuarterHour() {
+        #expect(DayHours.nightStartChoices.first?.description == "18:00")
+        #expect(DayHours.nightStartChoices.last?.description == "23:45")
+        #expect(DayHours.nightStartChoices.count == 24)
+        #expect(DayHours.nightEndChoices.first?.description == "04:00")
+        #expect(DayHours.nightEndChoices.last?.description == "10:00")
+        #expect(DayHours.nightEndChoices.count == 25)
+        // Every choice makes a night that runs past midnight and ends before "Last night" stops at 12:00.
+        for start in DayHours.nightStartChoices {
+            for end in DayHours.nightEndChoices {
+                let hours = DayHours(dayStart: end, nightStart: start)
+                #expect(hours.nightCrossesMidnight && end < WhoDidIt.lastNightUntil)
+            }
+        }
+        #expect(DayHours.nightStartChoices.contains(DayHours.standard.nightStart))
+        #expect(DayHours.nightEndChoices.contains(DayHours.standard.dayStart))
+    }
+}

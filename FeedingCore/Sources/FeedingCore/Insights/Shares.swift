@@ -50,13 +50,24 @@ extension HouseholdData {
 // MARK: What is counted
 
 /// The lines of the shared page. The first six are "Who did what" (DD2; "Feeding time" is the
-/// feeds' time); the last three are the night lines (design 1B), counted by the night's evening.
+/// feeds' time); the next three are the night lines (design 1B), counted by the night's evening;
+/// the last two are counted only among a night's jobs (`23-night-hours-and-night-jobs.md`, NJ1 B).
 public enum ShareKind: String, CaseIterable, Sendable {
     case feeds, nappies, settled, medicines, baths, pumping
     case gotUpAtNight, nightFeeds, nightNappies
+    case nightSettled, nightPumping
 
     /// Counted by the night it falls in, named by its evening (design 1A).
-    public var isNight: Bool { self == .gotUpAtNight || self == .nightFeeds || self == .nightNappies }
+    public var isNight: Bool {
+        switch self {
+        case .gotUpAtNight, .nightFeeds, .nightNappies, .nightSettled, .nightPumping: true
+        default: false
+        }
+    }
+
+    /// Home's "Last night" line: its feeds, nappies and wake-ups (design 3A), as before the night's
+    /// jobs were counted.
+    public static let morningLine: Set<ShareKind> = [.gotUpAtNight, .nightFeeds, .nightNappies]
 }
 
 /// One counted thing: an entry (with any copy of it from the other phone folded in), or a
@@ -77,6 +88,14 @@ public struct ShareItem: Hashable, Sendable, Identifiable {
     public var seconds: TimeInterval?
     /// The calendar day it counts under, or, for a night line, the night's evening.
     public var day: PlainDate
+    /// A wake-up whose sleep a feed ended as it started (Start feed ends a running sleep): that
+    /// trip out of bed is the feed's job, so the wake-up is not one of its own (NJ2 A). It still
+    /// counts as "got up".
+    public var endedByFeed = false
+
+    /// One of a night's jobs (`23-night-hours-and-night-jobs.md`, NJ1 B, NJ2 A): a feed, nappy,
+    /// pumping, settling to sleep or wake-up in the night, a wake-up a feed ended left out.
+    public var isNightJob: Bool { kind.isNight && !endedByFeed }
 }
 
 extension HouseholdData {
@@ -110,12 +129,15 @@ extension EventSnapshot {
 public enum ShareRange: Hashable, Sendable {
     case day(PlainDate)
     case lastDays(Int)
+    /// The `count` nights up to the one named `ending` (the nights' columns, NJ5 B).
+    case lastNights(ending: PlainDate, count: Int)
     case all
 
     public func contains(_ date: PlainDate, today: PlainDate) -> Bool {
         switch self {
         case .day(let day): date == day
         case .lastDays(let count): date <= today && today.days(since: date) < count
+        case .lastNights(let ending, let count): date <= ending && ending.days(since: date) < count
         case .all: true
         }
     }
@@ -233,12 +255,15 @@ public struct WhoDidIt: Sendable {
             case .nappy:
                 items.append(item(.nappies, day: calendarDay))
                 if let evening = night(event.startedAt) { items.append(item(.nightNappies, day: evening)) }
-            case .sleep: items.append(item(.settled, day: calendarDay))
+            case .sleep:
+                items.append(item(.settled, day: calendarDay))
+                if let evening = night(event.startedAt) { items.append(item(.nightSettled, day: evening)) }
             case .medicine: items.append(item(.medicines, day: calendarDay))
             case .bath: items.append(item(.baths, day: calendarDay))
             case .pump:
-                items.append(item(.pumping, day: calendarDay,
-                                  seconds: event.endedAt.map { max(0, $0.timeIntervalSince(event.startedAt)) }))
+                let seconds = event.endedAt.map { max(0, $0.timeIntervalSince(event.startedAt)) }
+                items.append(item(.pumping, day: calendarDay, seconds: seconds))
+                if let evening = night(event.startedAt) { items.append(item(.nightPumping, day: evening, seconds: seconds)) }
             default: break
             }
         }
@@ -257,9 +282,22 @@ public struct WhoDidIt: Sendable {
             let answer = Self.gotUp(ordered, snapshots: byID, feeds: feeds)
             for sleep in ordered { gotUpBySleep[sleep.id] = answer }
             guard moment <= now, let evening = night(moment) else { continue }
+            // The feed that ended this sleep (NJ2 A): by the wake-up ID a feed gives the sleeps it
+            // ends, or, for an ending saved before wake-up IDs, a feed starting at that moment. A
+            // wake-up is the feed's job only when that feed (or the copy it was folded into) is
+            // a job of the same night (Codex's review, 4 Dec 2026).
+            let wakeIDs = Set(ordered.compactMap(\.wakeID))
+            let enders = Set(feeds.filter { feed in
+                feed.babyID == first.babyID && (wakeIDs.isEmpty
+                    ? abs(feed.startedAt.timeIntervalSince(moment)) < 1
+                    : wakeIDs.contains(HouseholdData.feedWakeID(feed.id)))
+            }.map(\.id))
+            let endedByFeed = !enders.isEmpty && items.contains {
+                $0.kind == .nightFeeds && $0.day == evening && !enders.isDisjoint(with: $0.eventIDs)
+            }
             items.append(ShareItem(id: "\(ShareKind.gotUpAtNight.rawValue):\(key)", kind: .gotUpAtNight,
                                    eventIDs: ordered.map(\.id), member: answer.member, saved: answer.saved,
-                                   at: moment, seconds: nil, day: evening))
+                                   at: moment, seconds: nil, day: evening, endedByFeed: endedByFeed))
         }
 
         // A hidden copy of a sleep answers as the sleep it was folded into.
@@ -313,12 +351,31 @@ public struct WhoDidIt: Sendable {
         return summary.items.isEmpty ? nil : summary
     }
 
-    /// One night, named by its evening: its feeds, nappies and wake-ups in time order, and how
-    /// long the baby slept in it (the page's Day view, design 1A).
-    public func night(_ evening: PlainDate) -> LastNight {
+    /// One night, named by its evening, and how long the baby slept in it: its feeds, nappies and
+    /// wake-ups in time order (Home's line, design 3A), or with `jobs`, its jobs (the page's Day
+    /// view, the same list as the night's bar: NJ1 B, NJ2 A).
+    public func night(_ evening: PlainDate, jobs: Bool = false) -> LastNight {
         let spans = union(sleepSpans(liveEvents, babyID: babyID, now: now).map { ($0.start, $0.end) })
         let slept = spans.reduce(0) { $0 + dayHours.seconds(from: $1.0, to: $1.1, inNight: evening, timeZone: timeZone) }
-        return LastNight(night: evening, items: items.filter { $0.kind.isNight && $0.day == evening }, sleptSeconds: slept)
+        let chosen = jobs ? nightJobs(evening) : items.filter { ShareKind.morningLine.contains($0.kind) && $0.day == evening }
+        return LastNight(night: evening, items: chosen, sleptSeconds: slept)
+    }
+
+    /// A night's jobs in time order (`23-night-hours-and-night-jobs.md`, NJ1 B, NJ2 A): what its
+    /// bar counts.
+    public func nightJobs(_ evening: PlainDate) -> [ShareItem] {
+        items.filter { $0.isNightJob && $0.day == evening }
+    }
+
+    /// The latest night that has begun (NJ5 B): the night running now, or, in the day, the one
+    /// that ended this morning. The nights' columns end with it.
+    public var latestNight: PlainDate {
+        if let evening = evening(at: now) { return evening }
+        // In the day: the night that ended this morning; or, for night hours that don't cross
+        // midnight (such as 02:00 to 07:00, from an older setting), yesterday's before it starts.
+        let (day, time) = WallClock.reading(now, in: timeZone)
+        if !dayHours.nightCrossesMidnight && time < dayHours.nightStart { return day.adding(days: -1) }
+        return dayHours.nightEnding(on: day)
     }
 
     /// The night named by its evening that `instant` falls in, or nil in the day.

@@ -11,6 +11,9 @@ struct SettingsView: View {
     @AppStorage(LookSetting.storageKey) private var lookSetting = LookSetting.automatic.rawValue
     @State private var colourTaps = 0
     @State private var settingBirthDate = false
+    /// The night hours row whose wheel is open under it (`23-night-hours-and-night-jobs.md`).
+    @State private var nightWheel: NightEdge?
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// "Tell me about new firsts": this phone's own switch (X1, D8).
     @AppStorage(NewFirstNotifier.wantedKey, store: UserDefaults(suiteName: AppConfig.appGroupID))
     private var newFirstNotices = true
@@ -419,7 +422,10 @@ struct SettingsView: View {
         let data = model.store.data
         let members = data.plainRecords(of: .member).map { MemberID(rawValue: $0.name) }
         let names = model.memberNames
+        let otherName = model.me.flatMap { me in members.first(where: { $0 != me }) }.flatMap { names[$0] }
         Section {
+            nightRow(.starts, choices: DayHours.nightStartChoices, keyPath: \.nightStart)
+            nightRow(.ends, choices: DayHours.nightEndChoices, keyPath: \.dayStart)
             if let me = model.me, members.count == 2, let other = members.first(where: { $0 != me }) {
                 let tonight = HomeFacts(data: data, babyID: model.baby?.name ?? "", me: me, names: names, now: Date()).tonight
                 let onDuty = data.householdState.roster(for: me).onDuty(night: tonight)
@@ -442,10 +448,68 @@ struct SettingsView: View {
         } header: {
             header("Night rota")
         } footer: {
-            Text("The parents take turns night by night from the night you choose. Either parent can take a night from the home screen.")
+            Text("Both phones use these hours: who is alerted at night, the night look, and what counts as last night. A change waits for \(otherName.map { "\($0)'s phone" } ?? "the other phone") to see it. Until then, this phone alerts as if it were on duty. The parents take turns night by night from the night you choose. Either parent can take a night from the home screen.")
                 .foregroundStyle(Theme.textMuted)
         }
         .listRowBackground(Theme.surface)
+    }
+
+    /// The two night hours rows.
+    enum NightEdge: Hashable {
+        case starts, ends
+
+        var title: String { self == .starts ? "Night starts" : "Night ends" }
+    }
+
+    /// "Night starts 21:00": a tap opens the wheel under it, every 15 minutes within the limits
+    /// (NH2 A); a turn of the wheel is one shared change, under the acknowledgement rule. A time
+    /// outside the limits (set by an older build or by hand) stays on the wheel as it is.
+    @ViewBuilder
+    private func nightRow(_ edge: NightEdge, choices: [TimeOfDay], keyPath: WritableKeyPath<DayHours, TimeOfDay>) -> some View {
+        let hours: WritableKeyPath<HouseholdSettings, DayHours> = \.dayHours
+        let value = shared(hours.appending(path: keyPath))
+        let open = nightWheel == edge
+        Button {
+            withAnimation(.snappy) { nightWheel = open ? nil : edge }
+        } label: {
+            let time = Text(value.wrappedValue.description)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(open ? Theme.text : Theme.textMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Theme.track, in: Capsule())
+            // At the largest text sizes the time goes under the name, so it never breaks.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(edge.title).foregroundStyle(Theme.text)
+                    time
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            } else {
+                HStack {
+                    Text(edge.title).foregroundStyle(Theme.text)
+                    Spacer()
+                    time
+                }
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(edge.title), \(value.wrappedValue.description)")
+        .accessibilityHint(open ? "Hides the time wheel" : "Shows the time wheel")
+        if open {
+            let shown = choices.contains(value.wrappedValue) ? choices : (choices + [value.wrappedValue]).sorted()
+            Picker(edge.title, selection: value) {
+                ForEach(shown, id: \.self) { time in
+                    Text(time.description).monospacedDigit().tag(time)
+                }
+            }
+            .pickerStyle(.wheel)
+            .frame(maxHeight: 150)
+        }
     }
 
     /// A section's small upper-case label, as on the tiles.

@@ -39,6 +39,16 @@ public struct DayHours: Hashable, Sendable, Codable {
         return .day(day)
     }
 
+    /// What Settings offers (`23-night-hours-and-night-jobs.md`, NH2 A): night starts from 18:00 to
+    /// 23:45 and ends from 04:00 to 10:00, every 15 minutes, so a night always runs past midnight
+    /// and "Last night" can show in the morning, before 12:00.
+    public static let nightStartChoices = choices(from: 18 * 60, through: 23 * 60 + 45)
+    public static let nightEndChoices = choices(from: 4 * 60, through: 10 * 60)
+
+    private static func choices(from first: Int, through last: Int) -> [TimeOfDay] {
+        stride(from: first, through: last, by: 15).compactMap { TimeOfDay(hour: $0 / 60, minute: $0 % 60) }
+    }
+
     /// The night that ends when the day starts on `date`.
     public func nightEnding(on date: PlainDate) -> PlainDate {
         nightCrossesMidnight ? date.adding(days: -1) : date

@@ -71,8 +71,8 @@ struct ShareListRequest: Hashable {
 
 // MARK: - The tile on Graphs
 
-/// The tile at the top of Graphs (DD3, DD9): the last 7 nights as dots with initials; tap anywhere
-/// for the page.
+/// The tile at the top of Graphs (DD3, DD9): the 7 nights that have begun, a bar of night jobs each
+/// (`23-night-hours-and-night-jobs.md`, NJ4 C); tap anywhere for the page.
 struct WhoDidWhatTile: View {
     let who: WhoDidIt
     let today: PlainDate
@@ -93,8 +93,7 @@ struct WhoDidWhatTile: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Theme.textMuted)
                     }
-                    NightsDots(who: who, evenings: (0..<7).map { today.adding(days: $0 - 6) }, zone: zone,
-                               sides: ShareSides.current())
+                    NightBars(who: who, evenings: NightBars.evenings(who), zone: zone, sides: ShareSides.current())
                 }
             }
         }
@@ -127,7 +126,11 @@ struct WhoDidWhatPage: View {
             let range = pageRange.range(day: day)
             let sides = ShareSides.current()
             let facts = who.facts(range)
-            let night = pageRange == .day ? who.night(day) : nil
+            let night = pageRange == .day ? who.night(day, jobs: true) : nil
+            // On 7 days the nights' columns and their lines end at the latest night that has begun
+            // (NJ5 B), so a column and its lines always count the same nights.
+            let nightRange: ShareRange = pageRange == .week ? .lastNights(ending: who.latestNight, count: 7) : range
+            let nightFacts = pageRange == .week ? who.facts(nightRange) : facts
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
                     SyncCheckBanner(now: context.date, zone: zone)
@@ -150,7 +153,9 @@ struct WhoDidWhatPage: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if facts.isEmpty && (night?.items.isEmpty ?? true) {
+                    // The nights' range can reach a day before the 7 calendar days (last Friday's
+                    // night on a Friday afternoon), so both must be empty (Codex's review).
+                    if facts.isEmpty && nightFacts.isEmpty && (night?.items.isEmpty ?? true) {
                         Tile {
                             Text(ShareText.nothingLogged(pageRange))
                                 .feedText(.body)
@@ -158,8 +163,8 @@ struct WhoDidWhatPage: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
-                        let nights = NightsSection(pageRange: pageRange, who: who, facts: facts, night: night, today: today,
-                                                   range: range, zone: zone, sides: sides) { evening in
+                        let nights = NightsSection(pageRange: pageRange, who: who, facts: nightFacts, night: night, today: today,
+                                                   range: nightRange, zone: zone, sides: sides) { evening in
                             dayOffset = max(0, today.days(since: evening))
                             rangeName = SharePageRange.day.rawValue
                         }
@@ -253,8 +258,8 @@ private struct DayPicker: View {
 
 // MARK: - Nights
 
-/// The nights (1A, 1B): Day shows that night in order; 7 days the dots and three bars; 4 weeks and
-/// All the bars alone.
+/// The nights (1A, 1B): Day shows that night's jobs in order; 7 days a bar per night (NJ4 C) and
+/// three lines; 4 weeks and All the lines alone.
 private struct NightsSection: View {
     let pageRange: SharePageRange
     let who: WhoDidIt
@@ -280,15 +285,14 @@ private struct NightsSection: View {
                 }
             }
         case .week:
-            Tile(label: "Nights · who got up") {
+            Tile(label: ShareText.nightJobsTitle) {
                 VStack(alignment: .leading, spacing: 12) {
-                    NightsDots(who: who, evenings: (0..<7).map { today.adding(days: $0 - 6) }, zone: zone, sides: sides,
-                               onPick: openNight)
+                    NightBars(who: who, evenings: NightBars.evenings(who), zone: zone, sides: sides, onPick: openNight)
                     bars(alone: false)
                 }
             }
         case .fourWeeks, .all:
-            if ShareKind.allCases.contains(where: { $0.isNight && facts.total($0).count > 0 }) {
+            if ShareKind.morningLine.contains(where: { facts.total($0).count > 0 }) {
                 Tile(label: pageRange == .fourWeeks ? "Nights · 4 weeks" : "Nights · all") {
                     bars(alone: true)
                 }
@@ -337,10 +341,12 @@ struct NightLine: View {
     }
 }
 
-/// One column per night, one dot per wake-up in the colour of who got up, bottom to top in time
-/// order, with their initial inside (5A); the night's short day name under it. At the largest
-/// text sizes, a list of nights instead (6B).
-struct NightsDots: View {
+/// One bar per night (`23-night-hours-and-night-jobs.md`, NJ1 B, NJ4 C): as tall as its jobs, the
+/// busiest of the nights filling the column, split into each parent's share in their `*-mark`
+/// colour with 2 pt between the parts, the household's owner at the bottom, each part's number
+/// inside it when it fits, and the night's total above it; the night's short day name under it.
+/// At the largest text sizes, a list of nights instead (6B).
+struct NightBars: View {
     let who: WhoDidIt
     let evenings: [PlainDate]
     let zone: TimeZone
@@ -349,15 +355,34 @@ struct NightsDots: View {
     /// Graphs tile leaves it nil: a tap there opens the page.
     var onPick: ((PlainDate) -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .caption) private var dot: CGFloat = 17
+    @ScaledMetric(relativeTo: .caption) private var tallest: CGFloat = 112
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 24
+    /// The height a part needs for its number inside.
+    @ScaledMetric(relativeTo: .caption) private var numberRoom: CGFloat = 15
+
+    /// The 7 nights that have begun, the latest last (NJ5 B).
+    static func evenings(_ who: WhoDidIt) -> [PlainDate] {
+        let last = who.latestNight
+        return (0..<7).map { last.adding(days: $0 - 6) }
+    }
+
+    /// One parent's part of a night, or "Other".
+    struct Part: Identifiable {
+        var id: String
+        var name: String
+        var count: Int
+        var colour: Color
+    }
 
     var body: some View {
-        let wakeUps = Dictionary(grouping: who.items.filter { $0.kind == .gotUpAtNight }, by: \.day)
+        let jobs = Dictionary(evenings.map { ($0, who.nightJobs($0)) }, uniquingKeysWith: { first, _ in first })
+        let most = max(1, jobs.values.map(\.count).max() ?? 0)
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(evenings, id: \.self) { evening in
-                    pickable(evening, label: ShareText.spokenNight(evening, counts: counts(wakeUps[evening] ?? []), in: zone)) {
-                        Text(ShareText.spokenNight(evening, counts: counts(wakeUps[evening] ?? []), in: zone))
+                    let label = spoken(evening, jobs[evening] ?? [])
+                    pickable(evening, label: label) {
+                        Text(label)
                             .feedText(.small)
                             .frame(maxWidth: .infinity, minHeight: onPick == nil ? 0 : 44, alignment: .leading)
                     }
@@ -366,22 +391,14 @@ struct NightsDots: View {
         } else {
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(evenings, id: \.self) { evening in
-                    let items = (wakeUps[evening] ?? []).sorted { $0.at < $1.at }
-                    pickable(evening, label: ShareText.spokenNight(evening, counts: counts(items), in: zone)) {
+                    let items = jobs[evening] ?? []
+                    pickable(evening, label: spoken(evening, items)) {
                         VStack(spacing: 3) {
-                            ForEach(items.reversed()) { item in
-                                Text(String(sides.name(item.member).prefix(1)).uppercased())
-                                    .font(.system(size: dot * 0.55, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Theme.onParentMark)
-                                    .frame(width: dot, height: dot)
-                                    .background(sides.mark(item.member), in: Circle())
-                                    .overlay {
-                                        if !item.saved {
-                                            // A worked-out "got up" (7A).
-                                            Circle().strokeBorder(Theme.text, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                                        }
-                                    }
-                            }
+                            Text("\(items.count)")
+                                .feedText(.small)
+                                .fontWeight(.bold)
+                                .monospacedDigit()
+                            bar(parts(items), most: most)
                             Text(ShareText.shortNight(evening, in: zone))
                                 .feedText(.small)
                                 .foregroundStyle(Theme.textMuted)
@@ -391,8 +408,61 @@ struct NightsDots: View {
                     }
                 }
             }
-            .frame(minHeight: dot * 3 + 24, alignment: .bottom)
+            .frame(minHeight: tallest + 40, alignment: .bottom)
         }
+    }
+
+    /// The parts bottom to top: the owner (left on the lines), the other parent, then "Other".
+    @ViewBuilder
+    private func bar(_ parts: [Part], most: Int) -> some View {
+        let total = parts.reduce(0) { $0 + $1.count }
+        if total == 0 {
+            Capsule()
+                .fill(Theme.track)
+                .frame(width: width, height: 3)
+        } else {
+            // The bar's height comes from its count alone, so a night is never drawn taller than
+            // a busier one (Codex's review); the 2 pt gaps come out of it, and only when the
+            // smallest part still keeps 3 pt.
+            let height = max(3, tallest * CGFloat(total) / CGFloat(most))
+            let gaps = 2 * CGFloat(parts.count - 1)
+            let smallest = CGFloat(parts.map(\.count).min() ?? 0)
+            let gap: CGFloat = (height - gaps) * smallest / CGFloat(total) >= 3 ? 2 : 0
+            let room = height - gap * CGFloat(parts.count - 1)
+            VStack(spacing: gap) {
+                ForEach(parts.reversed()) { part in
+                    let height = room * CGFloat(part.count) / CGFloat(total)
+                    ZStack {
+                        Rectangle().fill(part.colour)
+                        if height >= numberRoom {
+                            Text("\(part.count)")
+                                .font(.system(.caption2, design: .rounded, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.onParentMark)
+                        }
+                    }
+                    .frame(width: width, height: height)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    /// Each parent's jobs, the owner first; anyone else as one "Other" part (2D). Parts with none
+    /// are left out.
+    private func parts(_ items: [ShareItem]) -> [Part] {
+        let byMember = Dictionary(grouping: items, by: \.member).mapValues(\.count)
+        var parts = [sides.left, sides.right].compactMap { $0 }.compactMap { member -> Part? in
+            guard let count = byMember[member], count > 0 else { return nil }
+            return Part(id: member.rawValue, name: sides.name(member), count: count, colour: sides.mark(member))
+        }
+        let others = byMember.filter { sides.isOther($0.key) }.values.reduce(0, +)
+        if others > 0 { parts.append(Part(id: "other", name: "Other", count: others, colour: Theme.stone)) }
+        return parts
+    }
+
+    private func spoken(_ evening: PlainDate, _ items: [ShareItem]) -> String {
+        ShareText.spokenNight(evening, counts: parts(items).map { ($0.name, $0.count) }, in: zone)
     }
 
     /// A night as a button when the page can open it, read as one sentence either way.
@@ -412,12 +482,6 @@ struct NightsDots: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
         }
-    }
-
-    private func counts(_ items: [ShareItem]) -> [(String, Int)] {
-        let byMember = Dictionary(grouping: items, by: \.member).mapValues(\.count)
-        return [sides.left, sides.right].compactMap { $0 }.map { (sides.name($0), byMember[$0] ?? 0) }
-            + byMember.filter { sides.isOther($0.key) }.map { (sides.name($0.key), $0.value) }
     }
 }
 
@@ -544,10 +608,10 @@ struct ShareBar: View {
         switch kind {
         case .feeds, .nightFeeds: .side(.left)
         case .nappies, .nightNappies: .wee
-        case .settled, .gotUpAtNight: .sleep
+        case .settled, .gotUpAtNight, .nightSettled: .sleep
         case .medicines: .medicine
         case .baths: .bath
-        case .pumping: .pump
+        case .pumping, .nightPumping: .pump
         }
     }
 

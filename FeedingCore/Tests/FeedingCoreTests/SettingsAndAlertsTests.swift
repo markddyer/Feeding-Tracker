@@ -60,6 +60,40 @@ struct HouseholdSettingsTests {
         #expect(data.pendingChanges.first?.acknowledgedAt == seenAt)
     }
 
+    /// The note of a change can reach the other phone before the setting it changed. Until the
+    /// setting is there, the other phone doesn't confirm, so this phone keeps alerting as if on
+    /// duty (Codex's review of `23-night-hours-and-night-jobs.md`).
+    @Test func aChangeIsConfirmedOnlyOnceItsSettingHasArrived() {
+        var phoneA = HouseholdData()
+        phoneA.updateHouseholdSettings(by: parentA, now: t0) {
+            $0.dayHours = DayHours(dayStart: time("07:00"), nightStart: time("20:00"))
+        }
+        let note = phoneA.plainRecords.first { $0.key.hasPrefix("Setting/change-") }!
+        let hours = phoneA.plainRecords["Setting/dayHours"]!
+
+        var phoneB = HouseholdData()
+        phoneB.plainRecords[note.key] = note.value
+        phoneB.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(30))
+        #expect(phoneB.plainRecords["Setting/ack-parent-b"] == nil)
+
+        phoneB.plainRecords["Setting/dayHours"] = hours
+        phoneB.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(60))
+        #expect(phoneB.plainRecords["Setting/ack-parent-b"] != nil)
+    }
+
+    /// Changed and changed back: the other phone is on the first change's "before" again, but the
+    /// later change is the one that waits, so neither is held forever.
+    @Test func aChangeMadeAndUndoneIsConfirmed() {
+        var data = HouseholdData()
+        data.updateHouseholdSettings(by: parentA, now: t0) {
+            $0.dayHours = DayHours(dayStart: time("07:00"), nightStart: time("20:00"))
+        }
+        data.updateHouseholdSettings(by: parentA, now: t0.addingTimeInterval(60)) { $0.dayHours = .standard }
+        #expect(data.pendingChanges.count == 2)
+        data.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(120))
+        #expect(data.unacknowledgedChanges(by: parentA).isEmpty)
+    }
+
     @Test func confirmingTwiceWritesOnce() {
         var data = HouseholdData()
         data.updateHouseholdSettings(by: parentA, now: t0) { $0.window.closesAfter = .hours(3) }

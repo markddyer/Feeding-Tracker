@@ -212,6 +212,20 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// Settings › Night rota's night hours (`23-night-hours-and-night-jobs.md`), with the start's
+    /// wheel open: both looks and the largest text.
+    func testNightHours() {
+        for (look, large) in [("automatic", false), ("alwaysNight", false), ("automatic", true)] {
+            let app = launch(["-openScreen", "settings"], look: look, largeText: large)
+            let starts = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night starts,'")).firstMatch
+            for _ in 0..<12 where !starts.isHittable { app.swipeUp() }
+            starts.tap()
+            _ = app.pickerWheels.firstMatch.waitForExistence(timeout: 5)
+            audit(app, "night hours \(look)\(large ? " large text" : "")")
+        }
+        report()
+    }
+
     /// AI insights step 1 (`12-ai-insights-gauntlet.md`, AI5): Get help now, the NHS passages list,
     /// and one passage with its ticks.
     func testGetHelp() {

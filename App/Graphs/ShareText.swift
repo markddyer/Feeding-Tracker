@@ -29,6 +29,8 @@ enum ShareText {
         case .gotUpAtNight: alone ? "Got up at night" : "Got up"
         case .nightFeeds: "Night feeds"
         case .nightNappies: "Night nappies"
+        case .nightSettled: "Settled at night"
+        case .nightPumping: "Night pumping"
         }
     }
 
@@ -37,7 +39,7 @@ enum ShareText {
 
     /// Lines that show a count and its time together: night feeds, and pumping (the plan's
     /// counting rules: "pumping (count and time)").
-    static func showsTime(_ kind: ShareKind) -> Bool { kind == .nightFeeds || kind == .pumping }
+    static func showsTime(_ kind: ShareKind) -> Bool { kind == .nightFeeds || kind == .pumping || kind == .nightPumping }
 
     /// A number on a line: "24", or with the time for night feeds and pumping, "10 · 3h 40m".
     static func number(_ tally: ShareTally, kind: ShareKind, time: Bool) -> String {
@@ -64,17 +66,26 @@ enum ShareText {
         return slept > 0 ? "\(weekday) night · slept \(time(slept))" : "\(weekday) night"
     }
 
-    /// "Tue", under a night's column of dots.
+    /// "Tue", under a night's bar.
     static func shortNight(_ evening: PlainDate, in zone: TimeZone) -> String {
         GraphText.midday(evening, in: zone).formatted(Date.FormatStyle(timeZone: zone).weekday(.abbreviated))
     }
 
-    /// "Tuesday night: Sam got up twice, Alex once." / "Tuesday night: no wake-ups logged."
+    /// A night's bar for VoiceOver (`23-night-hours-and-night-jobs.md`, NJ4 C): "Monday night, 16
+    /// jobs: Sam 7, Alex 9." / "Monday night: no jobs logged."
     static func spokenNight(_ evening: PlainDate, counts: [(String, Int)], in zone: TimeZone) -> String {
         let weekday = GraphText.midday(evening, in: zone).formatted(Date.FormatStyle(timeZone: zone).weekday(.wide))
-        let parts = counts.filter { $0.1 > 0 }.map { "\($0.0) got up \(times($0.1))" }
-        return parts.isEmpty ? "\(weekday) night: no wake-ups logged." : "\(weekday) night: \(parts.joined(separator: ", "))."
+        let total = counts.reduce(0) { $0 + $1.1 }
+        guard total > 0 else { return "\(weekday) night: no jobs logged." }
+        let parts = counts.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        return "\(weekday) night, \(jobs(total)): \(parts)."
     }
+
+    /// "1 job", "16 jobs".
+    static func jobs(_ count: Int) -> String { count == 1 ? "1 job" : "\(count) jobs" }
+
+    /// The page's nights on 7 days (NJ4 C).
+    static let nightJobsTitle = "Night jobs"
 
     static func times(_ count: Int) -> String {
         switch count {
@@ -171,11 +182,11 @@ enum ShareText {
         case .nappies, .nightNappies:
             if let nappy = snapshot?.payload?.nappy { return "Nappy · \(CareText.nappyKind(wee: nappy.wee, poo: nappy.poo))" }
             return "Nappy"
-        case .settled: return "Fell asleep"
+        case .settled, .nightSettled: return "Fell asleep"
         case .gotUpAtNight: return "Woke up"
         case .medicines: return snapshot?.payload?.medicine?.name ?? "Medicine"
         case .baths: return "Bath"
-        case .pumping: return "Pumping"
+        case .pumping, .nightPumping: return "Pumping"
         }
     }
 }

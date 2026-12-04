@@ -168,10 +168,22 @@ extension HouseholdData {
 
     /// Records that this phone has seen every change the other parent made, so their phone can
     /// stop alerting as if on duty. Changes nothing when there is nothing new to confirm.
+    ///
+    /// A change is confirmed only once this phone has the change itself, not just its note: the
+    /// note and the settings it changed are separate records and can arrive apart
+    /// (`23-night-hours-and-night-jobs.md`, Codex's review). Still on exactly the settings from
+    /// before the change means the new ones haven't come yet, unless the same parent changed them
+    /// again after it (the later change is then the one waiting).
     public mutating func acknowledgeChanges(by member: MemberID, now: Date) {
-        let others = pendingChanges.filter { $0.madeBy != member }.map(\.id)
+        let theirs = pendingChanges.filter { $0.madeBy != member }
+        let others = theirs.map(\.id)
         let current = setting(Acknowledgement.self, SettingKey.acknowledgement(member))?.seenChangeIDs ?? []
-        let missing = others.filter { !current.contains($0) }
+        let settings = householdSettings
+        let arrived = theirs.filter { change in
+            guard let previous = change.previousSettings, previous == settings else { return true }
+            return theirs.contains { $0.madeBy == change.madeBy && ($0.madeAt, $0.id) > (change.madeAt, change.id) }
+        }.map(\.id)
+        let missing = arrived.filter { !current.contains($0) }
         guard !missing.isEmpty else { return }
         // Only the IDs still in the household need keeping.
         let kept = (current + missing).filter { others.contains($0) }
