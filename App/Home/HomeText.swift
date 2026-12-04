@@ -179,6 +179,11 @@ enum HomeText {
         milk == .formula ? "Formula" : (short ? "Expressed" : "Expressed milk")
     }
 
+    /// Start feed's breast answers (`22-milk-type-at-start.md`, MT1 A): "Left breast", "Right breast".
+    static func breastStart(_ side: BreastSide) -> String {
+        side == .left ? "Left breast" : "Right breast"
+    }
+
     /// What a chart bar stands for, for VoiceOver: "breast and bottle".
     static func kinds(_ feed: DayChartFeed) -> String {
         switch (feed.breast, feed.bottle) {

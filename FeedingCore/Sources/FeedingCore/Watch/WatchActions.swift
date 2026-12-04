@@ -213,10 +213,13 @@ public enum WatchCapability {
     /// feed (`21-made-up-at-start.md`): the `madeUp` of `start` and `addBottle`. A watch whose phone
     /// doesn't list it starts at once and asks both amounts at Finish.
     public static let madeUpAtStart = "madeUpAtStart"
+    /// A breastfeed's side in its start (`22-milk-type-at-start.md`): the `side` of `start`. A
+    /// watch whose phone doesn't list it sends the start and then `switchSide`.
+    public static let sideAtStart = "sideAtStart"
 
     /// Everything this version understands.
     public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends,
-                             bottleAmounts, runningPump, madeUpAtStart]
+                             bottleAmounts, runningPump, madeUpAtStart, sideAtStart]
 }
 
 extension WatchActionRequest {

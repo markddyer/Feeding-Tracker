@@ -1,7 +1,8 @@
 import XCTest
 
 /// Start feed asks when first: Now, Just finished or Earlier, and Pumping sits beside it (the
-/// user's choice, 24 Nov 2026). A tap outside the list starts nothing (Feeding Dev, simulator
+/// user's choice, 24 Nov 2026); "Now" is the side or the milk (`22-milk-type-at-start.md`, 3 Dec
+/// 2026). A tap outside the list starts nothing (Feeding Dev, simulator
 /// only). Run with the FeedingDevAudit scheme:
 /// `-only-testing:FeedingDevUITests/StartFeedMenuFlowTests`.
 @MainActor
@@ -36,25 +37,54 @@ final class StartFeedMenuFlowTests: XCTestCase {
         add(shot)
     }
 
-    func testNowStartsAFeed() {
+    /// The list asks what the feed is (`22-milk-type-at-start.md`, MT1 A): Left breast and Right
+    /// breast, "next" on one of them, then the milks; a side starts the feed on that side.
+    func testASideStartsTheFeedOnThatSide() {
         let app = launch()
         keep(app, "home")
         openStart(app)
-        let now = app.buttons["Now"]
-        XCTAssertTrue(now.waitForExistence(timeout: 3), "the list asks when")
+        let left = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left breast'")).firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 3), "the list asks what the feed is")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right breast'")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["Expressed milk"].exists)
+        XCTAssertTrue(app.buttons["Formula"].exists)
         XCTAssertTrue(app.buttons["Just finished"].exists)
         XCTAssertTrue(app.buttons["Earlier"].exists)
+        XCTAssertFalse(app.buttons["Now"].exists, "no start with nothing chosen")
+        let sides = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left breast' OR label BEGINSWITH 'Right breast'"))
+        let labels = sides.allElementsBoundByIndex.map { "\($0.label)|\($0.value as? String ?? "")" }
+        XCTAssertEqual(labels.filter { $0.localizedCaseInsensitiveContains("next") }.count, 1,
+                       "one side is marked next: \(labels)")
         keep(app, "list")
-        now.tap()
+        left.tap()
         XCTAssertTrue(app.buttons["Finish"].waitForExistence(timeout: 3), "a feed runs")
+        let leftSide = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left'")).firstMatch
+        XCTAssertTrue(leftSide.waitForExistence(timeout: 3))
+        XCTAssertTrue(leftSide.isSelected, "on the left from the start")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right'")).firstMatch.isSelected)
+    }
+
+    /// A milk on a breast-and-bottle phone asks the made-up amount first, as on a bottle-only phone.
+    func testAMilkAsksItsAmountFirst() {
+        let app = launch()
+        openStart(app)
+        let formula = app.buttons["Formula"]
+        XCTAssertTrue(formula.waitForExistence(timeout: 3))
+        formula.tap()
+        XCTAssertTrue(app.staticTexts["How much formula made up?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Finish"].exists, "nothing runs before the amount")
+        app.buttons["startAmountConfirm"].tap()
+        XCTAssertTrue(app.buttons["Finish"].waitForExistence(timeout: 3), "a bottle feed runs")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'made up'")).firstMatch
+            .waitForExistence(timeout: 3), "with its amount")
     }
 
     func testATapOutsideStartsNothing() {
         let app = launch()
         openStart(app)
-        XCTAssertTrue(app.buttons["Now"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Formula"].waitForExistence(timeout: 3))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-        XCTAssertTrue(app.buttons["Now"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Formula"].waitForNonExistence(timeout: 3))
         XCTAssertFalse(app.buttons["Finish"].exists, "no feed started")
         XCTAssertTrue(app.buttons["Start feed"].exists)
     }

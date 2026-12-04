@@ -257,18 +257,42 @@ struct WatchHomeView: View {
                                       notice: "Not saved: a feed is already logged then")
     }
 
-    /// Start feed on the watch face, as Start feed in the app: a bottle-only watch asks which milk
-    /// first, and the feed starts from the tap; any other starts at once. A running feed is shown.
+    /// Start feed on the watch face, as Start feed in the app: every watch asks what the feed is
+    /// first (`22-milk-type-at-start.md`), and the feed starts from the tap. A running feed is shown.
     private func startFromFace(at tap: Date) {
         guard let state = link.shown else { return }
         switch state.faceStart {
         case .askMilk:
+            // The question comes in front of whatever this app last showed (a Logged card, the
+            // pump, an amount after Finish): left behind, the start could be missed (Codex review
+            // of doc 22, 2).
+            clearScreensForStart()
             milkAsk = tap
         case .startNow:
             link.send(.start(feedID: UUID().uuidString, bottle: nil, bottleID: UUID().uuidString), now: tap)
         case .showRunning, .notReady:
             break
         }
+    }
+
+    /// Every screen that would show in front of "Start a feed" (`mainScreen`'s order) goes, and page
+    /// 1 comes back behind it.
+    private func clearScreensForStart() {
+        logged = nil
+        pooAsk = nil
+        medicineList = false
+        pumping = false
+        earlierPump = false
+        finishingPump = nil
+        addTo = nil
+        justFinishedAsk = false
+        earlierAsk = nil
+        lastNightOpen = false
+        tonightOpen = false
+        startAmount = nil
+        bottleAsk = nil
+        question = nil
+        page = .feeds
     }
 
     /// Finish on the watch face: the same as Finish in the app, then the bottle's amount. Only
@@ -464,6 +488,10 @@ struct WatchHomeView: View {
                 link.send(.start(feedID: UUID().uuidString, bottle: nil, bottleID: UUID().uuidString,
                                  doneBy: state.breastfeeder), now: tap)
                 milkAsk = nil
+            } side: { side in
+                // The start with its side, in one message (`22-milk-type-at-start.md`).
+                link.sendStart(side: side, now: tap)
+                milkAsk = nil
             }
         } else if let state, state.setUp {
             // Three pages, one above the other, each one screen (`11-watch-parity.md`). A page's
@@ -530,9 +558,7 @@ struct WatchHomeView: View {
             let extras = state.understands(WatchCapability.feedExtras)
             WatchIdlePage(state: state, now: now, waiting: link.waitingForPhone,
                           justFinished: extras ? { justFinishedAsk = true } : nil,
-                          earlier: extras ? { earlierAsk = Date() } : nil) { bottle in
-                link.send(.start(feedID: UUID().uuidString, bottle: bottle, bottleID: UUID().uuidString))
-            } askMilk: {
+                          earlier: extras ? { earlierAsk = Date() } : nil) {
                 milkAsk = Date()
             } pumping: {
                 pumping = true

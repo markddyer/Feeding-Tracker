@@ -101,9 +101,9 @@ final class MadeUpAtStartFlowTests: XCTestCase {
         let start = app.buttons["Start feed"]
         XCTAssertTrue(start.waitForExistence(timeout: 8))
         start.tap()
-        let now = app.buttons["Now"]
-        XCTAssertTrue(now.waitForExistence(timeout: 3))
-        now.tap()
+        let left = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left breast'")).firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 3))
+        left.tap()
         let bottle = app.buttons["Bottle"]
         XCTAssertTrue(bottle.waitForExistence(timeout: 3))
         bottle.tap()

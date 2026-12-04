@@ -17,15 +17,27 @@ enum QuickFeedRunner {
         return AppModel.shared.store.data.feedInProgress(babyID: baby.name) != nil
     }
 
+    /// The side the app suggests next, as the hero's "Next ◐ Left": said with "Left or right?".
+    static var nextSide: BreastSide? {
+        guard let baby = AppModel.shared.baby else { return nil }
+        let data = AppModel.shared.store.data
+        return suggestedNextSide(data.visibleSnapshots(babyID: baby.name), babyID: baby.name, now: Date())
+    }
+
     /// `madeUp`: the bottle's made-up amount, asked before the start (`21-made-up-at-start.md`).
-    static func start(bottle: MilkKind?, madeUp: Int? = nil, now: Date = Date()) async -> String {
+    /// `side`: the side a breastfeed starts on (`22-milk-type-at-start.md`).
+    static func start(bottle: MilkKind?, madeUp: Int? = nil, side: BreastSide? = nil, now: Date = Date()) async -> String {
         let model = AppModel.shared
         guard let me = model.me, let baby = model.baby else { return GlanceText.notSetUp }
         let result = model.store.change {
-            $0.quickStartFeed(babyID: baby.name, bottle: bottle, madeUp: madeUp, by: me, timeZoneID: TimeZone.current.identifier,
-                              now: now)
+            $0.quickStartFeed(babyID: baby.name, bottle: bottle, madeUp: madeUp, side: side, by: me,
+                              timeZoneID: TimeZone.current.identifier, now: now)
         }
         await settle()
+        if case .started(let id, let at, nil) = result,
+           let first = model.store.data.events[id]?.snapshot.payload?.feed?.breast.first {
+            return SiriText.startedOn(first.side, at: GlanceText.clock(at, timeZoneID: model.store.data.householdSettings.timeZoneID))
+        }
         let words = said(result, me: me, now: now)
         if case .started(let id, _, _) = result, let made = model.store.data.events[id]?.snapshot.payload?.feed?.bottles.first?.madeUpML {
             return words + " " + SiriText.madeUpNote(made)

@@ -112,6 +112,19 @@ final class PhoneLink {
         return request.id
     }
 
+    /// A breastfeed started on a side (`22-milk-type-at-start.md`): one message with its side, so
+    /// the two can't arrive apart (Codex review of doc 22, 3); an older phone gets the start and
+    /// then the side, the two taps Start and Left made before. Returns the tap to wait for.
+    @discardableResult
+    func sendStart(side: BreastSide, now: Date = Date()) -> String {
+        let feedID = UUID().uuidString
+        if shown?.understands(WatchCapability.sideAtStart) == true {
+            return send(.start(feedID: feedID, bottle: nil, bottleID: UUID().uuidString, side: side), now: now)
+        }
+        send(.start(feedID: feedID, bottle: nil, bottleID: UUID().uuidString), now: now)
+        return send(.switchSide(feedID: feedID, side: side), now: now)
+    }
+
     /// Sends a new tap (`WatchAction`, `11-watch-parity.md` step 1), after `after` if it depends on
     /// one, and shows it at once. Only sent once the phone has said it understands it.
     @discardableResult
@@ -142,7 +155,7 @@ final class PhoneLink {
     func unansweredTap(about feedID: String) -> String? {
         let first = saved.pending.filter { request in
             switch request.command {
-            case .start(let id, _, _, _, _), .switchSide(let id, _), .finish(let id), .setAmount(let id, _, _), .discard(let id):
+            case .start(let id, _, _, _, _, _), .switchSide(let id, _), .finish(let id), .setAmount(let id, _, _), .discard(let id):
                 id == feedID
             default:
                 false
@@ -166,7 +179,7 @@ final class PhoneLink {
     /// The unanswered tap that made this bottle: a bottle-only Start, or a bottle added here.
     private func unansweredTap(making bottleID: String) -> String? {
         if let start = saved.pending.last(where: {
-            if case .start(_, let milk, let id, _, _) = $0.command { return milk != nil && id == bottleID }
+            if case .start(_, let milk, let id, _, _, _) = $0.command { return milk != nil && id == bottleID }
             return false
         }) { return start.id }
         return saved.actions.last { request in

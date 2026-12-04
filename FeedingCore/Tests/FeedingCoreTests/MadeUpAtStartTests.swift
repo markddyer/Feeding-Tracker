@@ -97,6 +97,33 @@ struct MadeUpAtStartTests {
         #expect(breast.events[feed]?.snapshot.payload?.feed?.bottles.isEmpty == true)
     }
 
+    /// Siri's "Breast", then "Left" (`22-milk-type-at-start.md`, MT2 A): the feed starts on that
+    /// side, timed from its start; a bottle named too wins over the side.
+    @Test func siriStartsABreastfeedOnItsSide() {
+        var data = HouseholdData()
+        guard case .started(let id, _, let milk) = data.quickStartFeed(babyID: baby, bottle: nil, madeUp: nil, side: .right,
+                                                                        by: parentA, timeZoneID: zone, now: start) else {
+            Issue.record("not started")
+            return
+        }
+        #expect(milk == nil)
+        let breast = data.events[id]?.snapshot.payload?.feed?.breast ?? []
+        #expect(breast.count == 1)
+        #expect(breast.first?.side == .right)
+        #expect(breast.first?.startedAt == start)
+        #expect(breast.first?.durationSeconds == nil, "the side runs")
+        #expect(data.events[id]?.uploadNotBefore == nil)
+
+        var both = HouseholdData()
+        guard case .started(let feed, _, _) = both.quickStartFeed(babyID: baby, bottle: .formula, madeUp: 120, side: .left,
+                                                                   by: parentA, timeZoneID: zone, now: start) else {
+            Issue.record("a bottle with a side left over didn't start")
+            return
+        }
+        #expect(both.events[feed]?.snapshot.payload?.feed?.breast.isEmpty == true)
+        #expect(bottle(both, feed)?.madeUpML == 120)
+    }
+
     /// A bottle during a breastfeed, with its amount asked first: only on this parent's running feed
     /// while it has none, as the phone's Bottle button.
     @Test func aBottleDuringAFeedTakesItsAmount() {
@@ -166,9 +193,9 @@ struct MadeUpAtStartTests {
     /// A newer phone reads an older watch's start and bottle, which have no `madeUp`.
     @Test func anOlderWatchsTapsHaveNoAmount() throws {
         let start = Data(#"{"start":{"feedID":"f1","bottle":"formula","bottleID":"b1"}}"#.utf8)
-        guard case .start(let feedID, let milk, _, let doneBy, let madeUp) = try JSONDecoder().decode(WatchCommand.self, from: start)
+        guard case .start(let feedID, let milk, _, let doneBy, let madeUp, let side) = try JSONDecoder().decode(WatchCommand.self, from: start)
         else { Issue.record("unread"); return }
-        #expect(feedID == "f1" && milk == .formula && doneBy == nil && madeUp == nil)
+        #expect(feedID == "f1" && milk == .formula && doneBy == nil && madeUp == nil && side == nil)
         let add = Data(#"{"addBottle":{"feedID":"f1","bottleID":"b1","milk":"expressed"}}"#.utf8)
         guard case .addBottle(_, let bottleID, _, let ml, let made) = try JSONDecoder().decode(WatchAction.self, from: add)
         else { Issue.record("unread"); return }

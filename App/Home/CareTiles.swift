@@ -745,16 +745,23 @@ struct ChangeTimeSheet: View {
     @State private var time: Date
     /// The time waiting on "Move it to 13:25?".
     @State private var asking: Date?
-    /// The wheel's range, fixed when the panel opens: a range read from the clock at each redraw
-    /// turned the wheel's hours by itself in the tap tests (2 Dec 2026).
-    @State private var range: ClosedRange<Date>
 
     init(change: TimeChange, me: MemberID, zone: TimeZone) {
         self.change = change
         self.me = me
         self.zone = zone
         _time = State(initialValue: change.at)
-        _range = State(initialValue: change.at.addingTimeInterval(-24 * 3600)...max(Date(), change.at))
+    }
+
+    /// The time the wheel means: its clock time at the latest moment not after now
+    /// (`WheelTime.latest`), so just after midnight 23:50 is yesterday's; the logged time itself
+    /// while the wheel still reads it. The wheel keeps exactly what it was turned to, with no range:
+    /// a range of the last 24 hours snapped back to now across midnight, and a time sent back to
+    /// the wheel while it turned stopped it on the wrong hour (tap tests, 3 Dec 2026).
+    private func meant(_ picked: Date) -> Date {
+        WheelTime.sameClock(picked, change.at, timeZone: zone)
+            ? change.at
+            : WheelTime.latest(atClockOf: picked, now: Date(), timeZone: zone)
     }
 
     var body: some View {
@@ -776,7 +783,7 @@ struct ChangeTimeSheet: View {
             // The whole wheel, never cut to a smaller frame: a cut wheel's hidden top and bottom
             // still take taps, so a tap on "10 min earlier" turned the hours 4 rows back
             // instead (Parent A's nappy, 17:25 to 13:25, 2 Dec 2026).
-            DatePicker("Time", selection: $time, in: range, displayedComponents: [.hourAndMinute])
+            DatePicker("Time", selection: $time, displayedComponents: [.hourAndMinute])
                 .datePickerStyle(.wheel)
                 .labelsHidden()
                 .environment(\.timeZone, zone)
@@ -784,9 +791,9 @@ struct ChangeTimeSheet: View {
             HStack(spacing: 8) {
                 BigButton(title: "Cancel", prominent: false) { dismiss() }
                     .frame(maxWidth: 130)
-                let new = saved(time)
+                let new = saved(meant(time))
                 BigButton(title: "Save · \(clock(new))", prominent: true,
-                          hint: CareText.moveDistance(from: change.at, to: new)) { check(time) }
+                          hint: CareText.moveDistance(from: change.at, to: new)) { check(meant(time)) }
             }
         }
         .padding(18)

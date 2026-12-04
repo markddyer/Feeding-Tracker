@@ -58,6 +58,14 @@ struct WatchStartFeedIntent: AppIntent {
     @Parameter(title: "Made up (ml)")
     var madeUp: Int?
 
+    /// What the feed is, on a breast-and-bottle watch (`22-milk-type-at-start.md`, MT2 A).
+    @Parameter(title: "Feed")
+    var start: FeedStartChoice?
+
+    /// The side, after "Breast".
+    @Parameter(title: "Side")
+    var side: StartSideChoice?
+
     init() {}
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -300,14 +308,27 @@ enum WatchVoice {
     // MARK: Start and finish
 
     static func start(_ intent: WatchStartFeedIntent) async -> String {
+        // When "Start a feed" was said: a breastfeed (or a feed with nothing chosen) starts then,
+        // not after Siri's questions, which would move the alerts later (Codex review of doc 22, 1).
+        let spoken = Date()
         guard let state = await ready() else { return SiriText.watchNotSetUp }
         if let running = state.running {
             return SiriText.running(by: running.mine ? nil : running.byName, since: running.startedAt, timeZoneID: state.timeZoneID)
         }
-        var milk = intent.milk?.kind
+        // A saved Shortcut's Feed may name the milk (Codex review of doc 22, 5).
+        var milk = intent.milk?.kind ?? intent.start?.milk
+        var side: BreastSide?
         if milk == nil, state.bottleOnly {
             guard let said = try? await intent.$milk.requestValue(IntentDialog(stringLiteral: SiriText.whichMilk)) else { return "" }
             milk = said.kind
+        } else if milk == nil {
+            // "Breast, formula or expressed milk?", then the side after "Breast"
+            // (`22-milk-type-at-start.md`, MT2 A). Nothing answered starts the feed with nothing
+            // chosen, as "Start a feed" was said, as on the phone.
+            let answer = await SiriFeedStart.ask(intent.$start, side: intent.$side, given: intent.start,
+                                                 givenSide: intent.side, next: state.nextSide)
+            milk = answer.milk
+            side = answer.side
         }
         // The made-up amount first, then the feed (`21-made-up-at-start.md`, MU1 B), with a phone
         // that takes it. Going quiet, Cancel or two noes still start the feed, with no amount, as
@@ -316,7 +337,14 @@ enum WatchVoice {
         if let milk, state.understands(WatchCapability.madeUpAtStart) {
             amount = try? await SiriAmount.askMadeUp(intent.$madeUp, milk: milk, given: intent.madeUp)
         }
-        let now = Date()
+        // A bottle starts once its amount is in (MU1 B); anything else when it was said. The phone
+        // turns a start down if a feed was logged since (`applyWatchRequest`).
+        let now = milk == nil ? spoken : Date()
+        if milk == nil, let side {
+            // The start with its side, in one message.
+            let tap = link.sendStart(side: side, now: now)
+            return await answer(tap, SiriText.startedOn(side, at: GlanceText.clock(now, timeZoneID: state.timeZoneID)))
+        }
         let tap = link.send(.start(feedID: UUID().uuidString, bottle: milk, bottleID: UUID().uuidString, madeUp: amount), now: now)
         var said = GlanceText.said(.started(id: "", at: now, bottle: milk), me: "", names: [:], timeZoneID: state.timeZoneID, now: now)
         if let amount { said += " " + SiriText.madeUpNote(amount) }

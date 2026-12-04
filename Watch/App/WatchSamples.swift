@@ -4,7 +4,8 @@ import Foundation
 
 /// Feeding Dev only: made-up states for screenshots in the watch simulator, with no phone. Launch
 /// with `-sampleWatch` and `idle`, `running`, `other`, `bottleOnly`, `bottleRunning`, `amount`,
-/// `faceStart`, `breastfeedRunning`, `waiting`, `firstFeed`, `notSetUp`, `asleep` or `awake`; add
+/// `faceStart`, `startChoice` (a breast-and-bottle watch's "Start a feed": Left, Right, Expressed,
+/// Formula, `22-milk-type-at-start.md`), `breastfeedRunning`, `waiting`, `firstFeed`, `notSetUp`, `asleep` or `awake`; add
 /// `-sampleLook night` for the night look, and `-sampleBreastfeeder YES` for "Breastfeed (Sam)" on
 /// a bottle-only watch (design DD15). `asleep` and `awake` open on page two (sleep and nappy); `-watchPage 2`
 /// opens any state there. Every state but `firstFeed` has a nappy 40 minutes ago. "Sam" is a
@@ -176,15 +177,16 @@ enum WatchSamples {
         return AmountAsk(feedID: "sample", bottles: [Bottle(id: "sample-bottle", milk: .formula)])
     }
 
-    /// "Formula or expressed?", for `-sampleWatch faceStart`: as after Start feed on the watch face.
+    /// "Formula or expressed?", for `-sampleWatch faceStart`, and a breast-and-bottle watch's
+    /// "Start a feed" for `startChoice`: as after Start feed on the watch face.
     static func milkAsk() -> Date? {
-        name == "faceStart" ? Date() : nil
+        name == "faceStart" || name == "startChoice" ? Date() : nil
     }
 
     /// `-sampleWatch waiting`: a tap kept while the phone is out of reach.
     static var showsWaiting: Bool { name == "waiting" }
 
-    /// `-watchSendTest start` (or `finish`, `sleep` for Fell asleep or Woke up, `nappy` for a wet
+    /// `-watchSendTest start` (or `startRight` for a start on the right side, `finish`, `sleep` for Fell asleep or Woke up, `nappy` for a wet
     /// and dirty nappy, `bath`, or `pooDetails` for a poo and then its colour and consistency):
     /// sends that tap two seconds after the link is up, to test the link with a
     /// paired phone simulator, where nothing can tap the watch.
@@ -195,6 +197,10 @@ enum WatchSamples {
             switch test {
             case "start":
                 link.send(.start(feedID: UUID().uuidString, bottle: nil, bottleID: UUID().uuidString))
+            case "startRight":
+                // "Start a feed", then Right (`22-milk-type-at-start.md`), sent as the page sends it:
+                // one start with its side, or the start then its side to an older phone.
+                _ = link.sendStart(side: .right, now: Date())
             case "finish":
                 if let running = link.shown?.running { link.send(.finish(feedID: running.id)) }
             case "sleep":

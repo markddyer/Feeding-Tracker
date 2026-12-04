@@ -164,24 +164,36 @@ struct FeedControls: View {
     }
 
     /// Start feed asks when first: Now, Just finished (started about 10 to 45 minutes ago) or
-    /// Earlier (the form). On a bottle-only phone the milks are the "Now" answers, so a bottle
-    /// still starts in two taps. The menu opens up from the button, with Now nearest the thumb.
+    /// Earlier (the form). The "Now" answers are what the feed is (`22-milk-type-at-start.md`,
+    /// MT1 A): Left breast and Right breast ("Next" under the suggested side), then the milks, so
+    /// a feed still starts in two taps. A bottle-only phone has the milks alone. The menu opens up
+    /// from the button, with Now nearest the thumb.
     private var startMenu: some View {
         Menu {
             Section {
-                if bottleOnly {
-                    // The made-up amount first; the feed starts at Start under it (MU1 B).
-                    Button("Expressed milk") { preparing = StartAmount(milk: .expressed, feedID: nil, openedAt: Date()) }
-                    Button("Formula") { preparing = StartAmount(milk: .formula, feedID: nil, openedAt: Date()) }
-                    // Saved as theirs at once, so a later change to "Who breastfeeds?" never moves it (4B).
-                    if let parent = breastfeedFor {
-                        Button("Breastfeed (\(parent.name))") { startFeed(bottle: nil, doneBy: parent.member) }
+                if !bottleOnly {
+                    // On that side at once, as Left just after "Now" did.
+                    ForEach(BreastSide.allCases, id: \.self) { side in
+                        let name = HomeText.breastStart(side)
+                        let next = facts.nextSide == side
+                        Button {
+                            startFeed(bottle: nil, side: side)
+                        } label: {
+                            Text(name)
+                            if next { Text("Next") }
+                        }
+                        .accessibilityLabel(next ? "\(name), next" : name)
                     }
-                } else {
-                    Button("Now") { startFeed(bottle: nil) }
+                }
+                // The made-up amount first; the feed starts at Start under it (MU1 B).
+                Button("Expressed milk") { preparing = StartAmount(milk: .expressed, feedID: nil, openedAt: Date()) }
+                Button("Formula") { preparing = StartAmount(milk: .formula, feedID: nil, openedAt: Date()) }
+                // Saved as theirs at once, so a later change to "Who breastfeeds?" never moves it (4B).
+                if bottleOnly, let parent = breastfeedFor {
+                    Button("Breastfeed (\(parent.name))") { startFeed(bottle: nil, doneBy: parent.member) }
                 }
             } header: {
-                if bottleOnly { Text("Now") }
+                Text("Now")
             }
             Section {
                 Menu("Just finished") {
@@ -197,14 +209,15 @@ struct FeedControls: View {
         .buttonStyle(PressStyle())
         .sensoryFeedback(.impact(weight: .medium), trigger: startTaps)
         .accessibilityLabel("Start feed")
-        .accessibilityHint("Asks when: now, just finished or earlier.")
+        .accessibilityHint(bottleOnly ? "Asks the milk now, or just finished or earlier."
+                                      : "Asks the side or the milk now, or just finished or earlier.")
     }
 
-    private func startFeed(bottle: MilkKind?, madeUp: Int? = nil, doneBy: MemberID? = nil) {
+    private func startFeed(bottle: MilkKind?, side: BreastSide? = nil, madeUp: Int? = nil, doneBy: MemberID? = nil) {
         startTaps += 1
         // No Undo bar here: the feed has a Stop button for as long as it runs.
         store.change {
-            _ = $0.startFeed(babyID: babyID, side: nil, bottle: bottle, madeUp: madeUp, doneBy: doneBy, by: me,
+            _ = $0.startFeed(babyID: babyID, side: side, bottle: bottle, madeUp: madeUp, doneBy: doneBy, by: me,
                              timeZoneID: TimeZone.current.identifier, now: Date())
         }
     }

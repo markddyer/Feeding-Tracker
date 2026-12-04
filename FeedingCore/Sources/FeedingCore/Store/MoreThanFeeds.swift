@@ -194,3 +194,34 @@ extension HouseholdData {
             .map(\.event.startedAt).max()
     }
 }
+
+// MARK: - Change time's wheel (3 Dec 2026)
+
+/// What a "When was it?" wheel means. Change time's wheel shows only hours and minutes, so a
+/// clock time is the latest moment at that time that is not after now: 23:50 turned at 00:10 is
+/// yesterday's 23:50. A wheel limited to the last 24 hours snapped back to now instead, so just
+/// after midnight nothing before midnight could be chosen (found by a tap test at 02:17).
+public enum WheelTime {
+    public static func latest(atClockOf picked: Date, now: Date, timeZone: TimeZone) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let clock = calendar.dateComponents([.hour, .minute], from: picked)
+        let today = calendar.startOfDay(for: now)
+        for back in 0...2 {
+            guard let day = calendar.date(byAdding: .day, value: -back, to: today) else { continue }
+            var parts = calendar.dateComponents([.year, .month, .day], from: day)
+            parts.hour = clock.hour
+            parts.minute = clock.minute
+            if let candidate = calendar.date(from: parts), candidate <= now { return candidate }
+        }
+        return now
+    }
+
+    /// True when two times read the same on the clock, so a wheel that reports its own value back
+    /// changes nothing (and keeps the logged time's seconds).
+    public static func sameClock(_ a: Date, _ b: Date, timeZone: TimeZone) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar.dateComponents([.hour, .minute], from: a) == calendar.dateComponents([.hour, .minute], from: b)
+    }
+}

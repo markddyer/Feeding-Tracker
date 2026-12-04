@@ -58,7 +58,7 @@ enum ControlBottle: String, AppEnum {
 /// can't ask: they pass `asksAmount: false`, and Finish asks both amounts.
 struct StartFeedIntent: AppIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start feed"
-    static let description = IntentDescription("Starts a feed now. Add the sides and bottles in the app.")
+    static let description = IntentDescription("Starts a feed now, after asking breast, formula or expressed milk.")
     static let supportedModes: IntentModes = .background
     /// Works on a locked phone, with no Face ID (the user's choice of 16 Nov 2026).
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
@@ -71,9 +71,18 @@ struct StartFeedIntent: AppIntent, LiveActivityIntent {
     @Parameter(title: "Made up (ml)")
     var madeUp: Int?
 
-    /// False for the Lock Screen widget's buttons: a button can't ask.
+    /// False for the Lock Screen widget's buttons: a button can't ask (neither the amount nor, on a
+    /// breast-and-bottle phone, what the feed is).
     @Parameter(title: "Ask the amount", default: true)
     var asksAmount: Bool
+
+    /// What the feed is, on a breast-and-bottle phone (`22-milk-type-at-start.md`, MT2 A).
+    @Parameter(title: "Feed")
+    var start: FeedStartChoice?
+
+    /// The side, after "Breast".
+    @Parameter(title: "Side")
+    var side: StartSideChoice?
 
     init() {}
 
@@ -86,19 +95,36 @@ struct StartFeedIntent: AppIntent, LiveActivityIntent {
         #if FEEDING_WIDGETS
         let said = try QuickFeedError.refuse()
         #else
-        if milk == nil, QuickFeedRunner.isBottleOnly {
+        // When "Start a feed" was said: a breastfeed (or a feed with nothing chosen) starts then,
+        // not after Siri's questions, which would move the alerts later (Codex review of doc 22, 1).
+        let spoken = Date()
+        // A saved Shortcut's Feed may name the milk (Codex review of doc 22, 5). A button that
+        // can't ask never asks, even one drawn before the phone became bottle-only (4).
+        let named = milk?.kind ?? start?.milk
+        if named == nil, asksAmount, QuickFeedRunner.isBottleOnly {
             throw $milk.needsValueError("Formula or expressed milk?")
         }
-        // The amount first, then the feed (MU1 B). Going quiet, Cancel, two noes, or a place that
-        // can't ask (a Shortcut with no one to answer, a widget button drawn before the update)
-        // still start the feed, with no amount, as "Start a feed" was said, and Finish asks both:
-        // nothing said is lost (`15-hands-free-siri.md`; outside review of doc 21, 1). Not asked
-        // while a feed runs: the start would be turned down anyway.
+        let running = await QuickFeedRunner.feedRunning
+        // What the feed is, on a breast-and-bottle phone ("Breast, formula or expressed milk?"),
+        // then for a bottle its amount (MU1 B). Going quiet, Cancel, two noes, or a place that can't
+        // ask (a Shortcut with no one to answer, a widget button drawn before the update) still
+        // start the feed, with what was answered, as "Start a feed" was said, and Finish asks the
+        // rest: nothing said is lost (`15-hands-free-siri.md`; outside review of doc 21, 1). Not
+        // asked while a feed runs: the start would be turned down anyway.
+        var kind = named
+        var startSide: BreastSide?
+        if kind == nil, asksAmount, !running {
+            let answer = await SiriFeedStart.ask($start, side: $side, given: start, givenSide: side,
+                                                 next: QuickFeedRunner.nextSide)
+            kind = answer.milk
+            startSide = answer.side
+        }
         var amount: Int?
-        if let kind = milk?.kind, asksAmount, !(await QuickFeedRunner.feedRunning) {
+        if let kind, asksAmount, !running {
             amount = try? await SiriAmount.askMadeUp($madeUp, milk: kind, given: madeUp)
         }
-        let said = await QuickFeedRunner.start(bottle: milk?.kind, madeUp: amount)
+        // A bottle starts once its amount is in (MU1 B); anything else when it was said.
+        let said = await QuickFeedRunner.start(bottle: kind, madeUp: amount, side: startSide, now: kind == nil ? spoken : Date())
         #endif
         return .result(dialog: "\(said)")
     }

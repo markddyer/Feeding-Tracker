@@ -856,3 +856,62 @@ struct MedicineListTests {
         #expect(data.lastGiven("Infant paracetamol", babyID: baby, now: t0) == nil)
     }
 }
+
+/// Change time's wheel: a clock time is the latest one not after now (3 Dec 2026).
+@Suite("More than feeds: Change time's wheel")
+struct WheelTimeTests {
+    let london = TimeZone(identifier: "Europe/London")!
+
+    private func instant(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso)!
+    }
+
+    /// A wheel's value: some day at that clock time in the zone (only the clock is read).
+    private func wheel(_ hour: Int, _ minute: Int, _ zone: TimeZone) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: hour, minute: minute))!
+    }
+
+    @Test func justAfterMidnightTheWheelReachesYesterday() {
+        let now = instant("2026-12-03T02:17:30Z")
+        #expect(WheelTime.latest(atClockOf: wheel(1, 17, london), now: now, timeZone: london) == instant("2026-12-03T01:17:00Z"))
+        #expect(WheelTime.latest(atClockOf: wheel(0, 17, london), now: now, timeZone: london) == instant("2026-12-03T00:17:00Z"))
+        #expect(WheelTime.latest(atClockOf: wheel(23, 50, london), now: now, timeZone: london) == instant("2026-12-02T23:50:00Z"))
+        // This minute is now; the next minute is yesterday's.
+        #expect(WheelTime.latest(atClockOf: wheel(2, 17, london), now: now, timeZone: london) == instant("2026-12-03T02:17:00Z"))
+        #expect(WheelTime.latest(atClockOf: wheel(2, 18, london), now: now, timeZone: london) == instant("2026-12-02T02:18:00Z"))
+    }
+
+    @Test func byDayTheWheelStaysOnToday() {
+        let now = instant("2026-12-03T15:00:00Z")
+        #expect(WheelTime.latest(atClockOf: wheel(14, 0, london), now: now, timeZone: london) == instant("2026-12-03T14:00:00Z"))
+        #expect(WheelTime.latest(atClockOf: wheel(21, 0, london), now: now, timeZone: london) == instant("2026-12-02T21:00:00Z"))
+    }
+
+    @Test func aHalfHourZoneReadsItsOwnClock() {
+        let india = TimeZone(identifier: "Asia/Kolkata")!
+        // 00:10 on 4 Dec in India: 23:50 is 3 Dec's.
+        let now = instant("2026-12-03T18:40:00Z")
+        #expect(WheelTime.latest(atClockOf: wheel(23, 50, india), now: now, timeZone: india) == instant("2026-12-03T18:20:00Z"))
+    }
+
+    @Test func theClocksGoingForwardOrBackNeverGiveAFutureTime() {
+        // Spring: 01:00 GMT becomes 02:00 BST on 29 Mar 2026. At 03:00 BST, 01:30 never happened today.
+        let spring = instant("2026-03-29T02:00:00Z")
+        let missing = WheelTime.latest(atClockOf: wheel(1, 30, london), now: spring, timeZone: london)
+        #expect(missing <= spring && missing > spring.addingTimeInterval(-25 * 3600))
+        #expect(WheelTime.latest(atClockOf: wheel(23, 30, london), now: spring, timeZone: london) == instant("2026-03-28T23:30:00Z"))
+        // Autumn: 02:00 BST becomes 01:00 GMT on 25 Oct 2026. At the second 01:40, 01:20 is the first one.
+        let autumn = instant("2026-10-25T01:40:00Z")
+        let twice = WheelTime.latest(atClockOf: wheel(1, 20, london), now: autumn, timeZone: london)
+        #expect(twice <= autumn && twice > autumn.addingTimeInterval(-3 * 3600))
+        #expect(WheelTime.latest(atClockOf: wheel(23, 0, london), now: autumn, timeZone: london) == instant("2026-10-24T22:00:00Z"))
+    }
+
+    @Test func theSameClockChangesNothing() {
+        let logged = instant("2026-12-03T02:17:42Z")
+        #expect(WheelTime.sameClock(logged, wheel(2, 17, london), timeZone: london))
+        #expect(!WheelTime.sameClock(logged, wheel(2, 18, london), timeZone: london))
+    }
+}

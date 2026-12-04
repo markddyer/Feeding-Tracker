@@ -332,7 +332,11 @@ public enum WatchCommand: Codable, Hashable, Sendable {
     /// older phone ignores it and starts a feed with nothing chosen. `madeUp`: the bottle's made-up
     /// amount, asked before the start (`21-made-up-at-start.md`), sent only to a phone that lists
     /// `madeUpAtStart`; an older phone ignores it and Finish asks both amounts.
-    case start(feedID: String, bottle: MilkKind?, bottleID: String, doneBy: MemberID? = nil, madeUp: Int? = nil)
+    /// `side`: the side a breastfeed starts on (`22-milk-type-at-start.md`), in the same message so
+    /// it can't arrive apart from its start; sent only to a phone that lists `sideAtStart` (an
+    /// older one gets the start and then `switchSide`).
+    case start(feedID: String, bottle: MilkKind?, bottleID: String, doneBy: MemberID? = nil, madeUp: Int? = nil,
+               side: BreastSide? = nil)
     case switchSide(feedID: String, side: BreastSide)
     /// Finish, or "Finish for Sam".
     case finish(feedID: String)
@@ -665,7 +669,7 @@ extension HouseholdData {
         /// Other records the tap changed, sent at once too.
         var alsoChanged: [String] = []
         switch request.command {
-        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp):
+        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp, let side):
             id = feedID
             guard events[feedID] == nil else { return .unchanged }
             guard feedInProgress(babyID: babyID) == nil else { return .refused }
@@ -673,8 +677,10 @@ extension HouseholdData {
             // starting it now would show a feed running for hours.
             let later = allEvents.contains { $0.isLiveFeed && $0.babyID == babyID && $0.startedAt > at }
             guard !later else { return .refused }
+            // A side only for a breastfeed: a bottle wins, as in `quickStartFeed`.
+            let breast = bottle == nil ? side.map { [BreastSegment(side: $0, startedAt: at)] } ?? [] : []
             add(id: feedID, kind: .feed, babyID: babyID, startedAt: at,
-                payload: EventPayload(feed: FeedDetails(bottles: bottle.map {
+                payload: EventPayload(feed: FeedDetails(breast: breast, bottles: bottle.map {
                     [Bottle(id: bottleID, milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))]
                 } ?? [])),
                 by: me, doneBy: bottle == nil ? doneBy : nil, timeZoneID: timeZoneID, now: at)
@@ -756,15 +762,20 @@ extension WatchState {
     public func applying(_ request: WatchRequest) -> WatchState {
         var state = self
         switch request.command {
-        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp):
+        case .start(let feedID, let bottle, let bottleID, let doneBy, let madeUp, let side):
             guard state.setUp, state.running == nil else { break }
             // Start feed ends a running sleep, as on the phone (the users' choice O).
             if let sleep = state.sleep, sleep.asleep, sleep.start < request.at { state.sleep?.end = request.at }
             state.previousFeedStart = state.lastFeedStart
+            let startSide = bottle == nil ? side : nil
             state.running = WatchFeed(id: feedID, startedAt: request.at, mine: true, byName: "", byColour: myColour,
-                                      side: nil,
+                                      side: startSide,
                                       bottles: bottle.map { [Bottle(id: bottleID, milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))] } ?? [],
                                       breastfeed: bottle == nil && doneBy != nil ? true : nil)
+            if let startSide {
+                state.running?.sides = [startSide]
+                state.nextSide = startSide.other
+            }
             state.lastFeedStart = max(request.at, state.lastFeedStart ?? request.at)
             if let bottle { state.lastMilk = bottle }
         case .switchSide(let feedID, let side):
@@ -808,13 +819,40 @@ extension WatchState {
     }
 
     /// What a tap on the watch face's Start feed does (the user's choice of 16 Nov 2026): the same
-    /// as Start feed in the app. A bottle-only watch asks "Formula or expressed?" first; the feed
-    /// then starts from the moment of the tap.
+    /// as Start feed in the app. Every watch asks what the feed is first (`22-milk-type-at-start.md`,
+    /// MT2 A; a bottle-only watch the milk, since 16 Nov 2026); the feed then starts from the
+    /// moment of the tap. `startNow` stays for an older face.
     public var faceStart: WatchFaceStart {
         guard setUp else { return .notReady }
         if running != nil { return .showRunning }
-        return bottleOnly ? .askMilk : .startNow
+        return .askMilk
     }
+
+    /// The watch's "Start a feed" page's double tap (`22-milk-type-at-start.md`): the same kind as
+    /// the last feed, its next side after a breastfeed (with or without a top-up bottle, or
+    /// "Breastfeed (Sam)" with no side) or its milk after a bottle, so it never presses a kind of
+    /// feed nobody chose last (Parent A, 21 Nov 2026). Nil on a breast-and-bottle watch with no
+    /// feed to follow: no double tap (Codex review of doc 22, 6). A bottle-only watch: the milk used
+    /// last, formula with none, as before.
+    public var startDoubleTap: StartChoice? {
+        if bottleOnly {
+            return .milk(lastFeed?.details.bottles.last?.milk ?? lastMilk ?? .formula)
+        }
+        guard let last = lastFeed else { return nil }
+        if !last.details.breast.isEmpty || last.breastfeed == true {
+            return .side(nextSide ?? .left)
+        }
+        return last.details.bottles.last.map { .milk($0.milk) }
+    }
+}
+
+/// An answer on the watch's "Start a feed" page.
+public enum StartChoice: Hashable, Sendable {
+    case side(BreastSide)
+    case milk(MilkKind)
+}
+
+extension WatchState {
 
     /// What the watch face's Start feed piece shows, and what a tap on it does.
     public var faceButton: WatchFaceButton {

@@ -262,9 +262,9 @@ struct WatchIdlePage: View {
     /// Just finished and Earlier (step 2), when the phone understands them.
     var justFinished: (() -> Void)?
     var earlier: (() -> Void)?
-    let start: (MilkKind?) -> Void
-    /// A bottle-only watch's Start: "Formula or expressed?" (and "Breastfeed (Sam)" when named),
-    /// never assuming the milk (Parent A, 21 Nov 2026).
+    /// Start: "Start a feed" asks the side or the milk (`22-milk-type-at-start.md`); a bottle-only
+    /// watch "Formula or expressed?" (and "Breastfeed (Sam)" when named), never assuming the milk
+    /// (Parent A, 21 Nov 2026).
     let askMilk: () -> Void
     let pumping: () -> Void
 
@@ -283,13 +283,10 @@ struct WatchIdlePage: View {
                     Text("No feeds logged yet").watchText(.line).foregroundStyle(palette.textMuted)
                 }
             } button: {
-                if state.bottleOnly {
-                    WatchRoundButton(title: "Start", metrics: metrics, bottle: true) { askMilk() }
-                        .accessibilityLabel("Start feed, then choose the milk")
-                } else {
-                    WatchRoundButton(title: "Start", metrics: metrics, bottle: true) { start(nil) }
-                        .accessibilityLabel("Start feed")
-                }
+                // Every watch asks what the feed is first (`22-milk-type-at-start.md`, MT2 A).
+                WatchRoundButton(title: "Start", metrics: metrics, bottle: true) { askMilk() }
+                    .accessibilityLabel(state.bottleOnly ? "Start feed, then choose the milk"
+                                                         : "Start feed, then choose the side or the milk")
             }
             Spacer(minLength: 3)
             if let steps = state.windowSteps(at: now) {
@@ -767,35 +764,75 @@ struct WatchMilkPage: View {
     let choose: (MilkKind?) -> Void
     /// "Breastfeed (Sam)" (design DD15, 4B), offered when the phone names who breastfeeds.
     let breastfeed: () -> Void
+    /// A side, on a breast-and-bottle watch (`22-milk-type-at-start.md`, MT1 A, MT2 A).
+    let side: (BreastSide) -> Void
     @Environment(\.watchLook) private var look
 
     var body: some View {
-        WatchPageFrame(label: state.breastfeederName == nil ? "Which milk?" : "Start a feed") { metrics in
+        WatchPageFrame(label: state.bottleOnly && state.breastfeederName == nil ? "Which milk?" : "Start a feed") { metrics in
             let palette = WatchPalette.of(look)
             let time = state.clock(tappedAt)
             Text("Feed from \(Text(time).foregroundStyle(palette.text))")
                 .watchText(.note)
                 .foregroundStyle(palette.textMuted)
-                .accessibilityLabel("The feed starts at \(time)")
+                // A bottle asked its made-up amount first starts at that screen's Start (MU1 B).
+                .accessibilityLabel(asksAmount ? "A breastfeed starts at \(time); a bottle once its amount is chosen"
+                                               : "The feed starts at \(time)")
             Spacer(minLength: 4)
-            WatchTileRow(metrics: metrics) {
-                ForEach([MilkKind.formula, .expressed], id: \.self) { milk in
-                    WatchTile(title: milk == .formula ? "Formula" : "Expressed", metrics: metrics) {
-                        BottleShape().fill(palette.bottle).frame(width: 16, height: 16)
-                    } action: { choose(milk) }
-                    .handGestureShortcut(.primaryAction, isEnabled: milk == (state.lastMilk ?? .formula))
-                    .accessibilityLabel(milk == .formula ? "Start a formula feed" : "Start an expressed milk feed")
+            if state.bottleOnly {
+                WatchTileRow(metrics: metrics) {
+                    ForEach([MilkKind.formula, .expressed], id: \.self) { milk in
+                        milkTile(milk, metrics: metrics, palette: palette, wide: false)
+                    }
+                    if let name = state.breastfeederName {
+                        WatchTile(title: "Breastfeed (\(name))", metrics: metrics) {
+                            Image(systemName: "circle.lefthalf.filled").foregroundStyle(palette.breast)
+                        } action: { breastfeed() }
+                        .accessibilityLabel("Start \(name)'s breastfeed")
+                    }
                 }
-                if let name = state.breastfeederName {
-                    WatchTile(title: "Breastfeed (\(name))", metrics: metrics) {
-                        Image(systemName: "circle.lefthalf.filled").foregroundStyle(palette.breast)
-                    } action: { breastfeed() }
-                    .accessibilityLabel("Start \(name)'s breastfeed")
+            } else {
+                // Two rows of two, as "Add to this feed": the sides, then the milks.
+                VStack(spacing: metrics.gap) {
+                    HStack(spacing: metrics.gap) {
+                        ForEach(BreastSide.allCases, id: \.self) { side in
+                            sideTile(side, metrics: metrics, palette: palette)
+                        }
+                    }
+                    HStack(spacing: metrics.gap) {
+                        ForEach([MilkKind.expressed, .formula], id: \.self) { milk in
+                            milkTile(milk, metrics: metrics, palette: palette, wide: true)
+                        }
+                    }
                 }
             }
             Spacer(minLength: 4)
             WatchBigButton(title: "Not now", prominent: false, compact: true) { choose(nil) }
                 .accessibilityLabel("Not now, log no feed")
         }
+    }
+
+    private func milkTile(_ milk: MilkKind, metrics: WatchMetrics, palette: WatchPalette, wide: Bool) -> some View {
+        WatchTile(title: milk == .formula ? "Formula" : "Expressed", metrics: metrics, wide: wide) {
+            BottleShape().fill(palette.bottle).frame(width: 16, height: 16)
+        } action: { choose(milk) }
+        .handGestureShortcut(.primaryAction, isEnabled: state.startDoubleTap == .milk(milk))
+        .accessibilityLabel(asksAmount ? "\(milk == .formula ? "Formula" : "Expressed milk"): how much made up, then start"
+                                       : milk == .formula ? "Start a formula feed" : "Start an expressed milk feed")
+    }
+
+    /// A milk opens the made-up amount first, with a phone that takes it (`21-made-up-at-start.md`).
+    private var asksAmount: Bool { state.understands(WatchCapability.madeUpAtStart) }
+
+    /// "Left" or "Right", with "next" under the side the phone suggests.
+    private func sideTile(_ side: BreastSide, metrics: WatchMetrics, palette: WatchPalette) -> some View {
+        let title = side == .left ? "Left" : "Right"
+        let next = state.nextSide == side
+        return WatchTile(title: title, metrics: metrics, wide: true, hint: next ? "next" : nil) {
+            Image(systemName: side == .left ? "circle.lefthalf.filled" : "circle.righthalf.filled")
+                .foregroundStyle(palette.breast)
+        } action: { self.side(side) }
+        .handGestureShortcut(.primaryAction, isEnabled: state.startDoubleTap == .side(side))
+        .accessibilityLabel("Start on the \(title.lowercased()) breast\(next ? ", next" : "")")
     }
 }

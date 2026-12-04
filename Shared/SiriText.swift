@@ -44,6 +44,20 @@ enum SiriText {
     }
 
     static let whichMilk = "Formula or expressed milk?"
+
+    /// "Start a feed" on a breast-and-bottle phone or watch (`22-milk-type-at-start.md`, MT2 A).
+    static let whatFeed = "Breast, formula or expressed milk?"
+
+    /// After "Breast": "Left or right? Left is next."
+    static func whichSideToStart(next: BreastSide?) -> String {
+        guard let next else { return "Left or right?" }
+        return "Left or right? \(next == .left ? "Left" : "Right") is next."
+    }
+
+    /// A breastfeed started on a side: "Left breast started at 03:10."
+    static func startedOn(_ side: BreastSide, at time: String) -> String {
+        "\(side == .left ? "Left" : "Right") breast started at \(time)."
+    }
     static let whichSides = "Which side: left, right, left then right, or right then left?"
     static let weeOrPoo = "Wee, poo or both?"
     static let whatColour = "What colour? Yellow, green, brown, pale or other. Or say skip."

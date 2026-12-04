@@ -413,9 +413,48 @@ struct WatchStateTests {
         #expect(state(household(), bottleOnly: true).faceStart == .askMilk)
     }
 
-    /// Any other parent: the feed starts at once, as Start feed in the app does.
-    @Test func theWatchFaceStartStartsAtOnceForOtherParents() {
-        #expect(state(household(), bottleOnly: false).faceStart == .startNow)
+    /// Every watch asks what the feed is (`22-milk-type-at-start.md`, MT2 A), as Start feed in
+    /// the app now does: a breast-and-bottle watch too.
+    @Test func theWatchFaceStartAsksEveryParentWhatTheFeedIs() {
+        #expect(state(household(), bottleOnly: false).faceStart == .askMilk)
+    }
+
+    /// The "Start a feed" page's double tap: the same kind as the last feed (`22-milk-type-at-start.md`).
+    @Test func theStartPagesDoubleTapFollowsTheLastFeed() {
+        // A breastfeed last: its next side.
+        var data = household()
+        let feed = data.startFeed(babyID: baby, side: .left, by: parentA, timeZoneID: "Europe/London",
+                                  now: now.addingTimeInterval(-3 * 3600))
+        data.finishFeed(feed, by: parentA, now: now.addingTimeInterval(-3 * 3600 + 900))
+        let afterBreast = state(data, bottleOnly: false)
+        #expect(afterBreast.startDoubleTap == .side(afterBreast.nextSide ?? .left))
+        #expect(afterBreast.nextSide == .right)
+
+        // A bottle last: its milk.
+        var bottled = household()
+        let bottle = bottled.startFeed(babyID: baby, side: nil, bottle: .expressed, madeUp: 90, by: parentA,
+                                       timeZoneID: "Europe/London", now: now.addingTimeInterval(-3 * 3600))
+        bottled.finishFeed(bottle, by: parentA, now: now.addingTimeInterval(-3 * 3600 + 900))
+        #expect(state(bottled, bottleOnly: false).startDoubleTap == .milk(.expressed))
+        #expect(state(bottled, bottleOnly: true).startDoubleTap == .milk(.expressed))
+
+        // A bottle-only watch after a breastfeed: still a milk, formula with none used yet.
+        #expect(state(data, bottleOnly: true).startDoubleTap == .milk(.formula))
+
+        // No feed to follow: no double tap on a breast-and-bottle watch; formula on a bottle-only one.
+        #expect(state(household(), bottleOnly: false).startDoubleTap == nil)
+        #expect(state(household(), bottleOnly: true).startDoubleTap == .milk(.formula))
+
+        // "Breastfeed (Sam)" with no side, after an expressed bottle: a side, not the old milk.
+        var sam = bottled
+        sam.setBreastfeeder(.member(parentB), now: now.addingTimeInterval(-4000))
+        let breastfeed = sam.startFeed(babyID: baby, side: nil, doneBy: parentB, by: parentA, timeZoneID: "Europe/London",
+                                       now: now.addingTimeInterval(-3600))
+        sam.finishFeed(breastfeed, by: parentA, now: now.addingTimeInterval(-3000))
+        guard case .side = state(sam, bottleOnly: false).startDoubleTap else {
+            Issue.record("a breastfeed last should give a side")
+            return
+        }
     }
 
     @Test func theWatchFaceStartShowsAFeedAlreadyRunning() {
@@ -644,6 +683,69 @@ struct WatchSleepNappyTests {
         #expect(sleep.event.loggedBy == parentA)
         #expect(sleep.uploadNotBefore == nil)
         #expect(state(data).sleep == WatchSleep(id: "s", start: tap))
+    }
+
+    /// "Start a feed", then Right (`22-milk-type-at-start.md`): the start and its side, sent in
+    /// order at the same moment, start the feed on the right from its start and end the sleep, as
+    /// a start alone does.
+    @Test func aStartOnASideEndsTheSleepAndRunsThatSide() throws {
+        var data = household()
+        #expect(apply(&data, .fellAsleep(sleepID: "s"), at: now.addingTimeInterval(-3600)))
+        let tap = now.addingTimeInterval(-60)
+        #expect(apply(&data, .start(feedID: "f", bottle: nil, bottleID: "b"), at: tap))
+        #expect(apply(&data, .switchSide(feedID: "f", side: .right), at: tap))
+        let breast = try #require(data.events["f"]?.snapshot.payload?.feed?.breast)
+        #expect(breast.map(\.side) == [.right])
+        #expect(breast.first?.startedAt == tap)
+        #expect(data.events["s"]?.event.endedAt == tap, "the sleep ends at the start")
+        #expect(state(data).sleep?.end == tap)
+    }
+
+    /// The start with its side in one message (`22-milk-type-at-start.md`, Codex review 3): the
+    /// side is there from the start, a second copy changes nothing, and a start turned down (a
+    /// feed already running) leaves the running feed's side as it was.
+    @Test func aStartWithItsSideIsOneTap() throws {
+        var data = household()
+        #expect(apply(&data, .fellAsleep(sleepID: "s"), at: now.addingTimeInterval(-3600)))
+        let tap = now.addingTimeInterval(-60)
+        let start = WatchRequest(id: "r", command: .start(feedID: "f", bottle: nil, bottleID: "b", side: .left), at: tap)
+        #expect(data.applyWatchRequest(start, babyID: baby, by: parentA, timeZoneID: zone) == .applied)
+        let breast = try #require(data.events["f"]?.snapshot.payload?.feed?.breast)
+        #expect(breast.map(\.side) == [.left])
+        #expect(breast.first?.startedAt == tap)
+        #expect(data.events["s"]?.event.endedAt == tap)
+        #expect(data.applyWatchRequest(start, babyID: baby, by: parentA, timeZoneID: zone) == .unchanged)
+        let other = WatchRequest(command: .start(feedID: "g", bottle: nil, bottleID: "c", side: .right), at: now)
+        #expect(data.applyWatchRequest(other, babyID: baby, by: parentA, timeZoneID: zone) == .refused)
+        #expect(data.events["f"]?.snapshot.payload?.feed?.breast.map(\.side) == [.left])
+        #expect(data.events["g"] == nil)
+        // The watch shows it at once: the side, and the next side after it.
+        let shown = state(household()).applying(start)
+        #expect(shown.running?.side == .left)
+        #expect(shown.nextSide == .right)
+        // A bottle wins over a side.
+        var bottle = household()
+        #expect(apply(&bottle, .start(feedID: "h", bottle: .formula, bottleID: "k", madeUp: 90, side: .left), at: tap))
+        #expect(bottle.events["h"]?.snapshot.payload?.feed?.breast.isEmpty == true)
+    }
+
+    /// A start with a side reaches an older phone as a start with nothing chosen: the decoded tap
+    /// has no side, and nothing fails (the watch then sends `switchSide` to a phone without
+    /// `sideAtStart`).
+    @Test func aStartWithASideSurvivesTheTrip() throws {
+        let request = WatchRequest(command: .start(feedID: "f", bottle: nil, bottleID: "b", side: .right), at: now)
+        #expect(WatchCoding.decode(WatchRequest.self, from: try WatchCoding.encode(request)) == request)
+        #expect(WatchCapability.all.contains(WatchCapability.sideAtStart))
+        // An older phone's start has no `side`: it reads the newer tap without it.
+        enum OlderCommand: Codable {
+            case start(feedID: String, bottle: MilkKind?, bottleID: String, doneBy: MemberID?, madeUp: Int?)
+        }
+        let encoded = try JSONEncoder().encode(WatchCommand.start(feedID: "f", bottle: nil, bottleID: "b", side: .right))
+        guard case .start(let feedID, let milk, _, _, _) = try JSONDecoder().decode(OlderCommand.self, from: encoded) else {
+            Issue.record("unread")
+            return
+        }
+        #expect(feedID == "f" && milk == nil)
     }
 
     @Test func fellAsleepTwiceAddsOneSleep() {

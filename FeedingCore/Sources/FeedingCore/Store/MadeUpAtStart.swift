@@ -23,14 +23,15 @@ public enum StartAmountQuestion {
 }
 
 extension HouseholdData {
-    /// "Start feed" from Siri with the bottle's made-up amount, as `quickStartFeed`: nothing happens
-    /// while a feed runs, and the start is sent at once (no Undo bar outside the app). An amount
-    /// that doesn't fit starts the bottle with none, so Finish asks both.
-    public mutating func quickStartFeed(babyID: String, bottle: MilkKind?, madeUp: Int?, by member: MemberID,
-                                        timeZoneID: String, now: Date) -> QuickFeedResult {
+    /// "Start feed" from Siri with the bottle's made-up amount, or on a side
+    /// (`22-milk-type-at-start.md`, MT2 A), as `quickStartFeed`: nothing happens while a feed runs,
+    /// and the start is sent at once (no Undo bar outside the app). An amount that doesn't fit
+    /// starts the bottle with none, so Finish asks both. A bottle wins over a side.
+    public mutating func quickStartFeed(babyID: String, bottle: MilkKind?, madeUp: Int?, side: BreastSide? = nil,
+                                        by member: MemberID, timeZoneID: String, now: Date) -> QuickFeedResult {
         if let running = feedInProgress(babyID: babyID) { return .alreadyRunning(running) }
-        let id = startFeed(babyID: babyID, side: nil, bottle: bottle, madeUp: bottle == nil ? nil : madeUp, by: member,
-                           timeZoneID: timeZoneID, now: now)
+        let id = startFeed(babyID: babyID, side: bottle == nil ? side : nil, bottle: bottle,
+                           madeUp: bottle == nil ? nil : madeUp, by: member, timeZoneID: timeZoneID, now: now)
         events[id]?.uploadNotBefore = nil
         return .started(id: id, at: now, bottle: bottle)
     }

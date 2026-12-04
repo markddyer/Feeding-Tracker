@@ -24,6 +24,84 @@ enum MilkChoice: String, AppEnum {
     }
 }
 
+/// What a feed is, said at "Start a feed" on a breast-and-bottle phone or watch
+/// (`22-milk-type-at-start.md`, MT2 A): "Breast, formula or expressed milk?". "Left" or "right"
+/// answer the side at once; "Breast" then asks the side.
+enum FeedStartChoice: String, AppEnum {
+    case breast
+    case left
+    case right
+    case formula
+    case expressed
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Feed"
+    static let caseDisplayRepresentations: [FeedStartChoice: DisplayRepresentation] = [
+        .breast: DisplayRepresentation(title: "Breast", synonyms: ["breastfeed", "breast feed", "a breastfeed", "breastfeeding"]),
+        .left: DisplayRepresentation(title: "Left breast", synonyms: ["left", "left side", "the left", "left breast"]),
+        .right: DisplayRepresentation(title: "Right breast", synonyms: ["right", "right side", "the right", "right breast"]),
+        .formula: DisplayRepresentation(title: "Formula", synonyms: ["formula milk", "a formula bottle", "formula bottle"]),
+        .expressed: DisplayRepresentation(title: "Expressed milk", synonyms: ["expressed", "an expressed bottle", "expressed bottle"]),
+    ]
+
+    /// The milk, for a bottle.
+    var milk: MilkKind? {
+        switch self {
+        case .formula: .formula
+        case .expressed: .expressed
+        case .breast, .left, .right: nil
+        }
+    }
+
+    /// The side, when one was said.
+    var side: BreastSide? {
+        switch self {
+        case .left: .left
+        case .right: .right
+        case .breast, .formula, .expressed: nil
+        }
+    }
+}
+
+/// The side a breastfeed starts on, after "Breast" (`22-milk-type-at-start.md`).
+enum StartSideChoice: String, AppEnum {
+    case left
+    case right
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Side"
+    static let caseDisplayRepresentations: [StartSideChoice: DisplayRepresentation] = [
+        .left: DisplayRepresentation(title: "Left", synonyms: ["left side", "the left", "left breast"]),
+        .right: DisplayRepresentation(title: "Right", synonyms: ["right side", "the right", "right breast"]),
+    ]
+
+    var side: BreastSide { self == .left ? .left : .right }
+}
+
+/// "Start a feed" on a breast-and-bottle phone or watch (`22-milk-type-at-start.md`, MT2 A): what
+/// the feed is, asked before it starts, and the side after "Breast". Nothing answered (quiet, or a
+/// Shortcut with no one to answer) starts the feed with nothing chosen, as "Start a feed" was said.
+enum SiriFeedStart {
+    /// The milk or the side; both nil when nothing was answered.
+    static func ask(_ start: IntentParameter<FeedStartChoice?>, side: IntentParameter<StartSideChoice?>,
+                    given: FeedStartChoice?, givenSide: StartSideChoice?, next: BreastSide?) async -> (milk: MilkKind?, side: BreastSide?) {
+        // What a saved Shortcut names comes first, the Feed before a Side left over from an
+        // earlier "Breast" (Codex review of doc 22, 5).
+        if let given = given ?? (givenSide == nil ? nil : .breast) {
+            return await resolve(given, side: side, givenSide: givenSide, next: next)
+        }
+        guard let said = try? await start.requestValue(IntentDialog(stringLiteral: SiriText.whatFeed)) else { return (nil, nil) }
+        return await resolve(said, side: side, givenSide: givenSide, next: next)
+    }
+
+    private static func resolve(_ choice: FeedStartChoice, side: IntentParameter<StartSideChoice?>, givenSide: StartSideChoice?,
+                                next: BreastSide?) async -> (milk: MilkKind?, side: BreastSide?) {
+        if let milk = choice.milk { return (milk, nil) }
+        if let chosen = choice.side { return (nil, chosen) }
+        if let givenSide { return (nil, givenSide.side) }
+        let said = try? await side.requestValue(IntentDialog(stringLiteral: SiriText.whichSideToStart(next: next)))
+        return (nil, said?.side)
+    }
+}
+
 /// The sides of a breastfeed, said after Finish. "Not sure" saves none.
 enum SidesChoice: String, AppEnum {
     case left

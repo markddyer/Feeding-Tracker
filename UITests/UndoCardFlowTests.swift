@@ -128,9 +128,8 @@ final class UndoCardFlowTests: XCTestCase {
         XCTAssertTrue(hours.waitForExistence(timeout: 3), "the wheel is there")
         let hourText = (hours.value as? String ?? "").prefix { $0.isNumber }
         let hour = try XCTUnwrap(Int(hourText), "the hour wheel reads \(String(describing: hours.value))")
-        // Two hours back stays on today's clock only from 02:00.
-        try XCTSkipIf(hour < 2, "Two hours back would cross midnight: run after 02:00.")
-        hours.adjust(toPickerWheelValue: String(format: "%02d", hour - 2))
+        // Two hours back, across midnight too: before 02:00 it is yesterday's clock (3 Dec 2026).
+        hours.adjust(toPickerWheelValue: String(format: "%02d", (hour + 22) % 24))
 
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save · '")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 3))
@@ -153,6 +152,34 @@ final class UndoCardFlowTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
         alert.buttons["Move it"].tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 3), "Move it saves and closes the panel")
+    }
+
+    /// A clock later than now is yesterday's, at any hour: just after midnight, 23:50 can be
+    /// chosen (the wheel used to snap back to now, 3 Dec 2026).
+    func testALaterClockOnTheWheelIsYesterdays() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sampleData", "YES", "-sampleDataFresh", "YES",
+                               "-setup.disclaimerSeen", "YES", "-setup.inviteOffered", "YES",
+                               "-setup.permissionsAsked", "YES", "-setup.feedingStyle", "breastAndBottle",
+                               "-AppleLocale", "en_GB", "-AppleLanguages", "(en-GB)"]
+        app.launch()
+        let wee = app.buttons["Log wee"]
+        XCTAssertTrue(wee.waitForExistence(timeout: 5))
+        wee.tap()
+        let change = app.buttons["Change time"]
+        XCTAssertTrue(change.waitForExistence(timeout: 4))
+        change.tap()
+
+        let hours = app.pickerWheels.element(boundBy: 0)
+        XCTAssertTrue(hours.waitForExistence(timeout: 3), "the wheel is there")
+        let hourText = (hours.value as? String ?? "").prefix { $0.isNumber }
+        let hour = try XCTUnwrap(Int(hourText), "the hour wheel reads \(String(describing: hours.value))")
+        hours.adjust(toPickerWheelValue: String(format: "%02d", (hour + 1) % 24))
+
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save · '")).firstMatch
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '23h 00m earlier'"), object: save)
+        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed,
+                       "an hour later on the clock is 23 hours earlier: Save read \(save.label), the wheel \(String(describing: hours.value))")
     }
 
     /// The panel carries the same swap as the card (Codex 8).
