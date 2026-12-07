@@ -174,13 +174,28 @@ extension HouseholdData {
     /// (`23-night-hours-and-night-jobs.md`, Codex's review). Still on exactly the settings from
     /// before the change means the new ones haven't come yet, unless the same parent changed them
     /// again after it (the later change is then the one waiting).
+    ///
+    /// A rota change's note has no settings from before (`setRota`, and the move's rota): it has
+    /// arrived once this phone's rota was saved at or after the note's time, as the rota and its
+    /// note are saved at the same moment (Codex's second review of `24-faster-screens.md`). The
+    /// 10 ms leeway is for the times' rounding on their way through iCloud (a millisecond at
+    /// most), far less than between two taps. No rota yet, or an older one, means the new rota
+    /// hasn't come, and this phone doesn't confirm. The rule trusts the phones' clocks to be within
+    /// the time between two parents' rota changes (Codex's third review): a clock minutes out could
+    /// leave a note unconfirmed, and the other phone then alerts as if on duty until the next rota
+    /// change (too much, never too little).
     public mutating func acknowledgeChanges(by member: MemberID, now: Date) {
         let theirs = pendingChanges.filter { $0.madeBy != member }
         let others = theirs.map(\.id)
         let current = setting(Acknowledgement.self, SettingKey.acknowledgement(member))?.seenChangeIDs ?? []
         let settings = householdSettings
+        let rotaSavedAt = plainRecord(.setting, SettingKey.rota)?.modifiedAt
         let arrived = theirs.filter { change in
-            guard let previous = change.previousSettings, previous == settings else { return true }
+            guard let previous = change.previousSettings else {
+                guard let rotaSavedAt else { return false }
+                return rotaSavedAt >= change.madeAt.addingTimeInterval(-0.01)
+            }
+            guard previous == settings else { return true }
             return theirs.contains { $0.madeBy == change.madeBy && ($0.madeAt, $0.id) > (change.madeAt, change.id) }
         }.map(\.id)
         let missing = arrived.filter { !current.contains($0) }

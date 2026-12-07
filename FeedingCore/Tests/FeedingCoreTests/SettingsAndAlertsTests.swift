@@ -81,6 +81,51 @@ struct HouseholdSettingsTests {
         #expect(phoneB.plainRecords["Setting/ack-parent-b"] != nil)
     }
 
+    /// A rota change's note has no settings from before: it is confirmed only once the rota
+    /// itself, saved at the same moment, has arrived (Codex's second review of
+    /// `24-faster-screens.md`).
+    @Test func aRotaChangeIsConfirmedOnlyOnceTheRotaHasArrived() {
+        var phoneA = HouseholdData()
+        phoneA.setRota(rotaFrom13Nov, by: parentA, now: t0)
+        let oldRota = phoneA.plainRecords["Setting/rota"]!
+        let swapped = Rota(startDate: date("2026-11-13"), firstOnDuty: parentB, secondOnDuty: parentA)
+        phoneA.setRota(swapped, by: parentA, now: t0.addingTimeInterval(600))
+        let notes = phoneA.plainRecords.filter { $0.key.hasPrefix("Setting/change-") }
+        #expect(notes.count == 1)
+        let note = notes.first!
+        #expect(phoneA.pendingChanges.first?.previousSettings == nil)
+        let newRota = phoneA.plainRecords["Setting/rota"]!
+
+        // No rota at all yet: not confirmed.
+        var empty = HouseholdData()
+        empty.plainRecords[note.key] = note.value
+        empty.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(630))
+        #expect(empty.plainRecords["Setting/ack-parent-b"] == nil)
+
+        // The old rota only: not confirmed.
+        var phoneB = HouseholdData()
+        phoneB.plainRecords["Setting/rota"] = oldRota
+        phoneB.plainRecords[note.key] = note.value
+        phoneB.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(630))
+        #expect(phoneB.plainRecords["Setting/ack-parent-b"] == nil)
+        #expect(phoneB.householdState.pendingChanges.count == 1)
+
+        // A rota saved half a second before the note (an earlier change): not confirmed.
+        var earlier = newRota
+        earlier.record.modifiedAt = newRota.record.modifiedAt.addingTimeInterval(-0.5)
+        phoneB.plainRecords["Setting/rota"] = earlier
+        phoneB.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(640))
+        #expect(phoneB.plainRecords["Setting/ack-parent-b"] == nil)
+
+        // The new rota arrives, its time a fraction of a millisecond off after iCloud: confirmed.
+        var arrived = newRota
+        arrived.record.modifiedAt = newRota.record.modifiedAt.addingTimeInterval(-0.0004)
+        phoneB.plainRecords["Setting/rota"] = arrived
+        phoneB.acknowledgeChanges(by: parentB, now: t0.addingTimeInterval(660))
+        #expect(phoneB.plainRecords["Setting/ack-parent-b"] != nil)
+        #expect(phoneB.rota == swapped)
+    }
+
     /// Changed and changed back: the other phone is on the first change's "before" again, but the
     /// later change is the one that waits, so neither is held forever.
     @Test func aChangeMadeAndUndoneIsConfirmed() {

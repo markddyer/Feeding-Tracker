@@ -224,7 +224,7 @@ struct FeedControls: View {
 
     /// Where the made-up wheel starts: the last made-up amount of that milk (`lastMadeUpAmount`).
     private func startAmount(_ milk: MilkKind) -> Int {
-        AmountWheel.start(lastMadeUpAmount(store.data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: milk))
+        AmountWheel.start(lastMadeUpAmount(store.visible(babyID: babyID), babyID: babyID, milk: milk))
     }
 
     private func logJustFinished(minutesAgo: Int) {
@@ -448,7 +448,7 @@ struct FeedDetailsPanel: View {
             // left in the bottle?" (FP5 of `18-feeds-per-kilo.md`); the two amounts are saved together.
             if let bottle = choices.unmeasured.first {
                 let babyID = feed.event.babyID
-                let last = lastMadeUpAmount(store.data.visibleSnapshots(babyID: babyID), babyID: babyID, milk: bottle.milk)
+                let last = lastMadeUpAmount(store.visible(babyID: babyID), babyID: babyID, milk: bottle.milk)
                 AmountQuestion(milk: bottle.milk, madeUp: bottle.madeUpML, start: AmountWheel.start(last), done: done) {
                     setAmounts(bottle.id, madeUp: $0, left: $1)
                 }

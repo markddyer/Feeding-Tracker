@@ -473,7 +473,7 @@ struct MedicineChips: View {
         guard let babyID = model.baby?.name else { return [] }
         let settings = data.householdSettings
         let window = InsightCards.window(period, dayHours: settings.dayHours, timeZone: settings.timeZone)
-        return data.visibleSnapshots(babyID: babyID)
+        return model.store.visible(babyID: babyID)
             .filter { $0.event.kind == .medicine && $0.event.babyID == babyID && window.contains($0.event.startedAt) }
             .sorted { ($0.event.startedAt, $0.event.id) < ($1.event.startedAt, $1.event.id) }
             .map { snapshot in

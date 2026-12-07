@@ -13,9 +13,10 @@ public struct EventSnapshot: Hashable, Sendable, Identifiable {
         self.payload = payload
     }
 
-    /// Decodes the event's own payload.
+    /// The event with its own payload's details, unpacked once and kept with the event
+    /// (`Event.decodedPayload`).
     public init(event: Event) {
-        self.init(event: event, payload: PayloadCoder.decode(EventPayload.self, from: event.payload))
+        self.init(event: event, payload: event.decodedPayload)
     }
 
     /// Copies one field's value from `other`. With no payload to write into, payload fields stay.

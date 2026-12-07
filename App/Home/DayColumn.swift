@@ -23,7 +23,8 @@ struct DayColumn: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let facts = HomeFacts(data: model.store.data, babyID: babyID, baby: model.babyDetails, me: me,
-                                  names: model.memberNames, colours: model.memberColours, now: context.date)
+                                  names: model.memberNames, colours: model.memberColours, now: context.date,
+                                  shown: model.store.visible(babyID: babyID))
             VStack(spacing: 0) {
                 // These stay put over the timeline: what waits above the top tile on the phone (a
                 // sync problem, an ask, "Last night" or the AI card's line), so the left page never

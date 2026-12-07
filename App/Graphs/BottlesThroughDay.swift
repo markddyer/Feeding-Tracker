@@ -32,7 +32,7 @@ struct BottlesThroughDayPage: View {
             let data = model.store.data
             let zone = data.householdSettings.timeZone
             let babyID = model.baby?.name ?? ""
-            let facts = Self.facts(data.visibleSnapshots(babyID: babyID), babyID: babyID, zone: zone,
+            let facts = Self.facts(model.store.visible(babyID: babyID), babyID: babyID, zone: zone,
                                    wanted: picked ?? request.day, now: now)
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
@@ -41,7 +41,7 @@ struct BottlesThroughDayPage: View {
                             pageTop(facts, zone: zone, now: now)
                             // Yesterday per kilo and the 6 days before, whatever day the chart shows
                             // (`18-feeds-per-kilo.md`, FP6 B; Codex review of the plan, 9).
-                            PerKiloTile(days: perKiloDays(data.visibleSnapshots(babyID: babyID), babyID: babyID, timeZone: zone,
+                            PerKiloTile(days: perKiloDays(model.store.visible(babyID: babyID), babyID: babyID, timeZone: zone,
                                                           birthDate: data.birthDate(babyID: babyID), now: now,
                                                           isBreastfeed: { data.isBreastfeed($0) }),
                                         checks: data.passageChecks, today: PlainDate(now, in: zone))

@@ -100,8 +100,10 @@ final class Reconciler {
             waitingForNextPass = []
             let now = Date()
             if let me = sync.memberID, !store.data.pendingChanges.filter({ $0.madeBy != me }).isEmpty {
-                // Tell the other phone this one has its changes ("seen by Parent B ✓").
-                store.change { $0.acknowledgeChanges(by: me, now: now) }
+                // Tell the other phone this one has its changes ("seen by Parent B ✓"), only once
+                // this phone's file holds them (`changeChecked`; Codex's review of the background
+                // save, 2). Not saved: nothing is sent, and the next pass tries again.
+                _ = store.changeChecked { $0.acknowledgeChanges(by: me, now: now) }
             }
             var state = store.data.householdState
             if sync.memberID == nil {

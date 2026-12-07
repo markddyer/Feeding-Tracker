@@ -240,7 +240,8 @@ struct TonightSheet: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let facts = HomeFacts(data: model.store.data, babyID: babyID, baby: model.babyDetails, me: me,
-                                  names: model.memberNames, colours: model.memberColours, now: context.date)
+                                  names: model.memberNames, colours: model.memberColours, now: context.date,
+                                  shown: model.store.visible(babyID: babyID))
             let noRota = facts.data.householdState.rota == nil && facts.nights.allSatisfy { $0.onDuty == nil }
             VStack(alignment: .leading, spacing: 14) {
                 Text("Tonight").feedText(.dayHeading).accessibilityAddTraits(.isHeader)

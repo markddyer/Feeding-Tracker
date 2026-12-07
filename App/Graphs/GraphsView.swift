@@ -33,7 +33,7 @@ struct GraphsView: View {
             let zone = data.householdSettings.timeZone
             let babyID = model.baby?.name ?? ""
             let range = GraphRange(rawValue: rangeName) ?? .week
-            let visible = data.visibleSnapshots(babyID: babyID)
+            let visible = model.store.visible(babyID: babyID)
             let days = graphDays(visible, babyID: babyID, timeZone: zone, range: range, now: context.date)
             // The daily rhythm report, above the feed graphs (the users' choice D, 17 Nov 2026).
             let rhythm = rhythmDays(visible, babyID: babyID, timeZone: zone, dayHours: data.householdSettings.dayHours,

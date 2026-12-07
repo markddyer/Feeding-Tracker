@@ -74,6 +74,7 @@ enum QuickFeedRunner {
     /// questions (`VoiceRunner`), and `settle` at the end waits for whatever is left.
     static func settleSoon() async {
         let model = AppModel.shared
+        await model.store.saved()
         await model.reconciler.run()
         model.sync.scheduleUploads()
         Task { @MainActor in await model.sync.sendNow() }
@@ -135,6 +136,8 @@ enum QuickFeedRunner {
     /// taps (`WatchRelay`).
     static func settle() async {
         let model = AppModel.shared
+        // The widgets read the file once the action returns: it holds the change first.
+        await model.store.saved()
         await model.reconciler.run()
         model.sync.scheduleUploads()
         await waitAtMost(seconds: 8) { await model.sync.sendNow() }

@@ -34,7 +34,8 @@ struct HomeView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let facts = HomeFacts(data: model.store.data, babyID: babyID, baby: model.babyDetails, me: me,
-                                  names: model.memberNames, colours: model.memberColours, now: context.date)
+                                  names: model.memberNames, colours: model.memberColours, now: context.date,
+                                  shown: model.store.visible(babyID: babyID))
             Group {
                 // The open Duo's left page, "now" (the Book, CH7 and CH10): the top tile and the
                 // even cards, which shrink together to fit, so the page doesn't scroll (the
@@ -153,7 +154,7 @@ struct HomeView: View {
     /// the open Duo's card), for screenshots.
     private func openDevSheet() {
         #if FEEDING_DEV
-        let last = lastNappy(model.store.data.visibleSnapshots(babyID: babyID), babyID: babyID, now: Date())
+        let last = lastNappy(model.store.visible(babyID: babyID), babyID: babyID, now: Date())
         switch UserDefaults.standard.string(forKey: "homeSheet") {
         case "pooDetails":
             if let last { pooDetails = PooDetailsTarget(id: last.id, isNew: true) }
@@ -271,8 +272,10 @@ struct HomeFacts {
     /// logged). Alerts read every event instead (`reconcile`), so a merge never moves an alert.
     let visible: [EventSnapshot]
 
+    /// `shown` is the store's list of what the screens show, worked out once for each change
+    /// (`HouseholdStore.visible`, `24-faster-screens.md`); without it, it is worked out here.
     init(data: HouseholdData, babyID: String, baby: BabyPayload? = nil, me: MemberID, names: [MemberID: String],
-         colours: [MemberID: ParentColour] = [:], now: Date) {
+         colours: [MemberID: ParentColour] = [:], now: Date, shown: [EventSnapshot]? = nil) {
         self.data = data
         self.babyID = babyID
         self.baby = baby
@@ -282,8 +285,12 @@ struct HomeFacts {
         self.now = now
         settings = data.householdSettings
         lastFeedStart = data.allEvents.latestFeedStart(babyID: babyID, now: now)
-        feedInProgress = data.feedInProgress(babyID: babyID)
-        visible = data.visibleSnapshots(babyID: babyID)
+        visible = shown ?? data.visibleSnapshots(babyID: babyID)
+        // As `HouseholdData.feedInProgress`: the newest shown feed with no end. The shown list
+        // already leaves out the hidden copies.
+        feedInProgress = visible.lazy
+            .filter { $0.event.isLiveFeed && $0.event.babyID == babyID && $0.event.endedAt == nil }
+            .max { ($0.event.startedAt, $0.event.id) < ($1.event.startedAt, $1.event.id) }
         nextSide = suggestedNextSide(visible, babyID: babyID, now: now)
     }
 

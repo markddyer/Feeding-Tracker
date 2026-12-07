@@ -71,6 +71,8 @@ struct MoveTests {
                                    payload: try PayloadCoder.encode(BabyPayload(name: "Baby"))),
                        try member(realA, "A")] + (otherJoined ? [try member(realB, "B")] : [])
         store.change { data in records.forEach { data.put($0) } }
+        // The file is written on its own thread: wait for it, so a test can take the folder away.
+        store.waitForSaves()
         return store
     }
 

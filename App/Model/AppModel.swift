@@ -78,11 +78,11 @@ final class AppModel {
             self?.endInterruptedSleeps()
             reconcile?()
             Task { await self?.tellNightAskNews() }
-            if let self {
-                widgets.update(store.data)
-                watch.update(self)
-            }
+            if let self { watch.update(self) }
         }
+        // The widgets and Siri's medicine list read the file, so they hear of a change once the
+        // file holds it (`24-faster-screens.md`: the file is written on its own thread now).
+        store.onSaved = { [weak self] written in self?.widgets.update(written) }
         widgets.update(store.data)
         reconciler.onRunFinished = { [weak self] planned in self?.tellNewFirsts(planned: planned) }
         videos = VideoQueue.live(store: store, media: media) { [weak self] in self?.me }

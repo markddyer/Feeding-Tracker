@@ -136,7 +136,10 @@ private func pairLoggedTwice(_ entries: [Event], confirmedDistinct: Set<Set<Stri
     var matched: Set<String> = []
     var pairs: [DuplicatePair] = []
     for (index, feed) in feeds.enumerated() where !matched.contains(feed.id) {
-        let candidates = feeds[(index + 1)...].filter { other in
+        // The entries are in start order, so only those up to the window's end can pair: the
+        // rest are never looked at (`24-faster-screens.md`; it was every later entry each time).
+        let near = feeds[(index + 1)...].prefix { $0.startedAt.timeIntervalSince(feed.startedAt) <= duplicateWindow }
+        let candidates = near.filter { other in
             !matched.contains(other.id)
                 && other.babyID == feed.babyID
                 && other.loggedBy != feed.loggedBy

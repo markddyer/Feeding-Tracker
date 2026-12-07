@@ -1,9 +1,14 @@
 import FeedingCore
 import Foundation
 import Observation
+import UIKit
 
 /// The phone's own copy of the household, kept in one file in the App Group, so widgets and the
-/// watch can read it later. Every change is written at once. The rules live in `HouseholdData`.
+/// watch can read it later. Every change is written straight away. Most are written on the
+/// writer's own thread (`HouseholdFileWriter`), so the screens never wait for them; a change the
+/// alarms read, such as a feed deleted or moved earlier, or a setting, is in the file before the
+/// change returns (`HouseholdData.mustBeSavedAtOnce`, `docs/planning/24-faster-screens.md`). The
+/// rules live in `HouseholdData`.
 @MainActor
 @Observable
 final class HouseholdStore {
@@ -15,9 +20,24 @@ final class HouseholdStore {
     @ObservationIgnored var onLocalChange: (@MainActor () -> Void)?
     /// Called after any change, from this phone or from sync, so the alerts are worked out again.
     @ObservationIgnored var onDataChange: (@MainActor () -> Void)?
+    /// Called once the file holds a change, with what it holds: the widgets read the file, so
+    /// they are told to read it again only then.
+    @ObservationIgnored var onSaved: (@MainActor (HouseholdData) -> Void)?
     @ObservationIgnored private let fileURL: URL?
+    @ObservationIgnored private let writer: HouseholdFileWriter?
     /// False when a newer app version wrote the file: it must never be overwritten.
     @ObservationIgnored private var canSave = true
+    /// What the screens show for each baby, worked out once for each change (`visible`).
+    @ObservationIgnored private var shown: [String: [EventSnapshot]] = [:]
+    /// The number of the last save asked for, and of the last one the widgets were told of
+    /// (`publish`).
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var publishedRevision = 0
+    /// The number of the save whose failure `problem` shows, if it shows one: a newer save that
+    /// works takes the message away, as the file then holds everything (Codex's third review).
+    @ObservationIgnored private var failedRevision: Int?
+
+    static let fileOptions: Data.WritingOptions = .completeFileProtectionUntilFirstUserAuthentication
 
     convenience init() {
         let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppConfig.appGroupID)
@@ -28,6 +48,7 @@ final class HouseholdStore {
     /// App Group's alarm list is never read.
     init(fileURL: URL?, alarmsSet: (() -> Bool)? = nil) {
         self.fileURL = fileURL
+        writer = fileURL.map { HouseholdFileWriter(url: $0, options: Self.fileOptions) }
         guard let fileURL else {
             problem = "The app's shared folder is missing, so nothing can be saved."
             canSave = false
@@ -69,6 +90,18 @@ final class HouseholdStore {
         return !alarms.isEmpty
     }
 
+    /// What the screens show for `babyID` (`HouseholdData.visibleSnapshots`): worked out the first
+    /// time it is asked for after a change, and kept until the next one, so Home, the graphs and
+    /// the watch don't each work it out again (`docs/planning/24-faster-screens.md`). It reads
+    /// `data`, so a screen that shows it is redrawn after every change, as before.
+    func visible(babyID: String) -> [EventSnapshot] {
+        let data = data
+        if let kept = shown[babyID] { return kept }
+        let list = data.visibleSnapshots(babyID: babyID)
+        shown[babyID] = list
+        return list
+    }
+
     /// A change made on this phone. It is saved and handed to sync. A change that changes nothing
     /// is ignored, so nothing can loop.
     @discardableResult
@@ -76,7 +109,8 @@ final class HouseholdStore {
         let before = data
         let result = body(&data)
         guard data != before else { return result }
-        save()
+        shown = [:]
+        save(before: before)
         onLocalChange?()
         onDataChange?()
         return result
@@ -87,22 +121,29 @@ final class HouseholdStore {
     /// nothing is sent, and `saved` is false, so the form stays open and says so. A change that
     /// changes nothing counts as saved. Feeds tapped in the app keep `change`, which never holds a
     /// feed back. The watch's taps use this, with their answer in the same save (`WatchRelay`): one
-    /// not saved has no answer, and the watch keeps it and sends it again.
+    /// not saved has no answer, and the watch keeps it and sends it again. So does "seen it" for
+    /// the other phone's changes (`Reconciler`): it is sent only once this phone's file holds both
+    /// the change and the answer, so a restart can never take this phone back to the old rota or
+    /// settings after the other phone has stopped alerting for it (Codex's review, 2).
     func changeChecked<T>(_ body: (inout HouseholdData) -> T) -> (result: T, saved: Bool) {
         let before = data
         let result = body(&data)
         guard data != before else { return (result, true) }
-        guard canSave, let fileURL else {
+        shown = [:]
+        guard canSave, let writer else {
             data = before
             return (result, false)
         }
+        revision += 1
         do {
-            try HouseholdFile.save(data, to: fileURL, options: .completeFileProtectionUntilFirstUserAuthentication)
+            // Waits for the file, after any write still under way, so the answer is true.
+            try writer.writeNow(data)
         } catch {
             data = before
-            SyncLog.add("file: a first couldn't be saved on this phone; put back: \(type(of: error))")
+            SyncLog.add("file: a checked change couldn't be saved on this phone; put back: \(type(of: error))")
             return (result, false)
         }
+        publish(data, revision: revision)
         onLocalChange?()
         onDataChange?()
         return (result, true)
@@ -113,16 +154,100 @@ final class HouseholdStore {
         let before = data
         body(&data)
         guard data != before else { return }
-        save()
+        shown = [:]
+        save(before: before)
         onDataChange?()
     }
 
-    private func save() {
-        guard canSave, let fileURL else { return }
+    /// Waits for every save asked for so far, holding up the main thread. For tests, and the
+    /// speed check.
+    func waitForSaves() {
+        writer?.flush()
+    }
+
+    /// Waits until the file holds every change made so far, without holding up the main thread.
+    /// Siri's actions and the widgets' buttons wait for it before they return, as the widgets
+    /// read the file then (`QuickFeedRunner.settle`; Codex's review, 5).
+    func saved() async {
+        await writer?.written()
+    }
+
+    /// Tests only: makes every background write wait `seconds`, so a test can tell a change
+    /// written at once from one written in the background.
+    func slowBackgroundWritesForTests(by seconds: TimeInterval) {
+        writer?.slowDown(by: seconds)
+    }
+
+    /// Tests only: background writes wait until `releaseBackgroundWritesForTests`; a change
+    /// written at once still goes.
+    func holdBackgroundWritesForTests() {
+        writer?.hold()
+    }
+
+    func releaseBackgroundWritesForTests() {
+        writer?.release()
+    }
+
+    /// Writes a change: at once when losing it could make an alarm later after a restart
+    /// (`HouseholdData.mustBeSavedAtOnce`; Codex's review, 1), otherwise on the writer's thread.
+    private func save(before: HouseholdData) {
+        if data.mustBeSavedAtOnce(after: before) { saveNow() } else { save() }
+    }
+
+    /// Writes the household before returning, after any write still under way. A write that
+    /// fails keeps the change, as `change` always has (a feed is never held back), and says so.
+    private func saveNow() {
+        guard canSave, let writer else { return }
+        revision += 1
         do {
-            try HouseholdFile.save(data, to: fileURL, options: .completeFileProtectionUntilFirstUserAuthentication)
+            try writer.writeNow(data)
+            publish(data, revision: revision)
         } catch {
             problem = "Couldn't save on this phone: \(error.localizedDescription)"
+            failedRevision = revision
         }
+    }
+
+    /// Writes the household on the writer's thread. The app asks iOS for time to finish it, so a
+    /// change made just before the phone locks, or by Siri with the app closed, is still written.
+    /// The time is given back when the write is done, or when iOS ends it (`BackgroundTask`;
+    /// Codex's review, 4).
+    private func save() {
+        guard canSave, let writer else { return }
+        revision += 1
+        let time = BackgroundTask(name: "Saving the household file")
+        writer.write(data, revision: revision) { [weak self] outcome in
+            // Only a write of its own says anything: one a newer write covered has no number, and
+            // that newer write gives its own answer (Codex's second review).
+            if let written = outcome.written, let revision = outcome.revision {
+                if let error = outcome.error {
+                    self?.failed(error, revision: revision)
+                } else {
+                    self?.publish(written, revision: revision)
+                }
+            }
+            time.end()
+        }
+    }
+
+    /// Shows a failed background write, unless a newer save has reached the file since: the
+    /// file then holds every change, and the message would be wrong (Codex's second review).
+    private func failed(_ error: any Error, revision: Int) {
+        guard revision > publishedRevision else { return }
+        problem = "Couldn't save on this phone: \(error.localizedDescription)"
+        failedRevision = revision
+    }
+
+    /// Tells the widgets the file holds `written`, unless a newer save has told them already: an
+    /// older write's answer can reach the main thread after a newer one written at once, and the
+    /// widgets must never be left thinking the file holds the older one (Codex's review, 3).
+    private func publish(_ written: HouseholdData, revision: Int) {
+        guard revision > publishedRevision else { return }
+        publishedRevision = revision
+        if let failedRevision, revision > failedRevision {
+            problem = nil
+            self.failedRevision = nil
+        }
+        onSaved?(written)
     }
 }

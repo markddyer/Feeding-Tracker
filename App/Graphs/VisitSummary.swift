@@ -58,7 +58,7 @@ struct VisitSummaryPage: View {
             let data = model.store.data
             let zone = data.householdSettings.timeZone
             let babyID = model.baby?.name ?? ""
-            let visible = data.visibleSnapshots(babyID: babyID)
+            let visible = model.store.visible(babyID: babyID)
             let today = PlainDate(now, in: zone)
             let first = visitFirstDay(visible, babyID: babyID, timeZone: zone, now: now)
             let range = VisitRange(rawValue: rangeName) ?? .week

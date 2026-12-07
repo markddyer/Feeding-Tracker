@@ -35,7 +35,7 @@ enum WatchCardMaker {
         let ends = InsightFacts.nightWindow(evening.adding(days: 1), dayHours: settings.dayHours, timeZone: settings.timeZone)?.end
             ?? night.end.addingTimeInterval(24 * 3600)
         let facts = nightFacts(data.insightFacts(babyID: babyID, now: now).nights.first { $0.evening == evening },
-                               nappies: data.visibleSnapshots(babyID: babyID).filter {
+                               nappies: model.store.visible(babyID: babyID).filter {
                                    $0.event.kind == .nappy && $0.event.startedAt >= night.start && $0.event.startedAt < night.end
                                }.count)
         var sections: [WatchCard.Section] = []

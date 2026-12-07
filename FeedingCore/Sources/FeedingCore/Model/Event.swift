@@ -20,7 +20,9 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
     public var deletedAt: Date?
     public var schemaVersion: Int
     /// The encoded details. Encrypted by CloudKit.
-    public var payload: Data?
+    public var payload: Data? {
+        didSet { memo.reset() }
+    }
     /// When the server created the record (`CKRecord.creationDate`). Nil until it has uploaded.
     public var serverCreatedAt: Date?
     /// Who did it, when a parent chose (`docs/planning/09-who-does-what.md`, R2). Nil means the
@@ -35,6 +37,20 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
     /// `endingID`). Merged as one field. A "got up" for another ending is ignored (`validGotUp`).
     public var gotUpBy: MemberID?
     public var gotUpFor: String?
+    /// The details, unpacked the first time they are read and kept (`PayloadMemo`). Not in the
+    /// file, the record or a comparison: `CodingKeys` leaves it out.
+    private var memo = PayloadMemo()
+
+    /// The fields the file holds: every stored field except the memo, under the same names as
+    /// before it was added, so the file reads and writes exactly as it did (`24-faster-screens.md`).
+    private enum CodingKeys: String, CodingKey {
+        case id, babyID, kind, startedAt, endedAt, timeZoneID, loggedBy, createdAt, modifiedAt, deletedAt
+        case schemaVersion, payload, serverCreatedAt, doneBy, wakeID, gotUpBy, gotUpFor
+    }
+
+    /// The details, unpacked once and kept while the payload stays the same. Nil when the payload
+    /// is missing, can't be read, or came from a newer app version.
+    public var decodedPayload: EventPayload? { memo.payload(for: payload) }
 
     public init(
         id: String,
