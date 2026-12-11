@@ -180,12 +180,13 @@ struct FasterScreensTests {
     @Test func theFileHoldsTheSameFieldsAsBefore() throws {
         let full = Event(id: "e1", babyID: baby, kind: .sleep, startedAt: start, endedAt: start.addingTimeInterval(60),
                          timeZoneID: "Europe/London", loggedBy: parentA, createdAt: start, modifiedAt: start, deletedAt: start,
-                         schemaVersion: 2, payload: Data([1, 2, 3]), serverCreatedAt: start, doneBy: parentB, wakeID: "w",
+                         schemaVersion: 2, payload: Data([1, 2, 3]), serverCreatedAt: start,
+                         savedStart: SavedStart(start: start, at: start), doneBy: parentB, wakeID: "w",
                          gotUpBy: parentA, gotUpFor: "f")
         _ = full.decodedPayload
         let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as? [String: Any])
         #expect(Set(object.keys) == ["id", "babyID", "kind", "startedAt", "endedAt", "timeZoneID", "loggedBy", "createdAt",
-                                     "modifiedAt", "deletedAt", "schemaVersion", "payload", "serverCreatedAt", "doneBy",
+                                     "modifiedAt", "deletedAt", "schemaVersion", "payload", "serverCreatedAt", "savedStart", "doneBy",
                                      "wakeID", "gotUpBy", "gotUpFor"])
         let back = try JSONDecoder().decode(Event.self, from: JSONEncoder().encode(full))
         #expect(back == full)

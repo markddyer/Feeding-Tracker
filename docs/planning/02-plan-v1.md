@@ -146,7 +146,7 @@ Each phone schedules its own alerts from the newest data it holds, using one pur
 `reconcile(events, settings, rota, pendingChanges, me, now, calendar) -> [DesiredAlert]`
 
 - It reads **only the unencrypted top-level fields** (`startedAt`, `kind`, `deletedAt`, `babyID`), never the encrypted payload. A feed therefore still counts if the payload can't be read or comes from a newer app version.
-- To guard against a phone clock running fast, a feed's start time is capped at the server's creation time for its record, plus one minute.
+- To guard against a phone clock running fast, a feed's start moves back by as much as the phone that logged it was ahead of iCloud, and it never counts as later than the moment iCloud saved that start, plus one minute. (Changed 11 Dec 2026, Parent A's choice, `25-sync-fixes.md`: until then it was capped at the record's creation time, so a start moved later by hand never reached Home or the alarms.)
 - **When it runs:** at launch, on return to the foreground, after any local change, after an explicit fetch triggered by a push, during background refresh, when the clock or time zone changes, and when the rota, settings or iOS version change.
 - **When it doesn't run:** an alarm going off doesn't trigger it. On iOS 27 the app may only hear about a fired alarm the next time it runs.
 - **Applying the output:** notifications use fixed identifiers, so applying the output is repeatable. AlarmKit has no update call, so the new alarm is scheduled before the old one is cancelled, using different IDs. Only one reconcile runs at a time. If alarm permission is denied or the alarm limit is reached, notifications are used instead.

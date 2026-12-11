@@ -33,6 +33,9 @@ final class HouseholdSync {
     /// This parent's ID: their iCloud user record name.
     private(set) var memberID: MemberID?
     private(set) var lastFetchAt: Date?
+    /// As `lastFetchAt`, without the checks every minute that brought nothing: what the AI cards
+    /// look again after, so an app left open doesn't ask for them every minute.
+    private(set) var lastNewsAt: Date?
     /// When a fetch from the household's database last finished, not when a batch arrived: the
     /// "who did what" page's "Checked with iCloud" (design 1D; Codex review of the plan, 9).
     private(set) var lastCompletedFetchAt: Date?
@@ -60,6 +63,22 @@ final class HouseholdSync {
     @ObservationIgnored private var blocked: Set<String> = []
     /// The message a failed send put up, so a later good send can take it down.
     @ObservationIgnored private var sendProblem: String?
+    /// The message a failed fetch put up, so a later good fetch can take it down.
+    @ObservationIgnored private var fetchProblem: String?
+    @ObservationIgnored private var sendsRunning = 0
+    /// Fetches of the household's own database under way.
+    @ObservationIgnored private var fetchesRunning = 0
+    /// When this phone last started to look for the other phone's changes, and until when iCloud
+    /// asked to be left alone. Never the phone's own clock, which a parent can set back (Codex
+    /// review of the sync fixes, 5).
+    @ObservationIgnored private var lastFetchTry: ContinuousClock.Instant?
+    @ObservationIgnored private var checkNotBefore: ContinuousClock.Instant?
+    @ObservationIgnored private var minuteChecks: Task<Void, Never>?
+    /// True while a check every minute runs. Photos neither stop nor start for it
+    /// (`quietFetches`), unless it brings something (`quietNews`).
+    @ObservationIgnored private var quietCheck = false
+    @ObservationIgnored private var quietFetches: Set<CKDatabase.Scope> = []
+    @ObservationIgnored private var quietNews = false
     @ObservationIgnored private var undoWindowTask: Task<Void, Never>?
     @ObservationIgnored private var inviteDelegate: InviteSheetDelegate?
     /// The owner's iCloud name from an invite being accepted, until the role is known.
@@ -67,6 +86,8 @@ final class HouseholdSync {
     /// The owner names of every photos zone the databases have reported, kept on this phone.
     @ObservationIgnored private var photosZoneOwners: Set<String> = []
     /// Called when an engine fetch starts (true) and ends (false), so photo transfers make way.
+    /// Not for the check every minute: it is one small request, and stopping for it each time
+    /// would keep a long video from ever arriving (Codex review of the sync fixes, 7).
     @ObservationIgnored var onEngineFetch: (@MainActor (Bool) -> Void)?
     /// Called when the engines have sent changes, or the shares changed, so photos may go on.
     @ObservationIgnored var onSent: (@MainActor () -> Void)?
@@ -102,6 +123,8 @@ final class HouseholdSync {
     }
 
     func refreshAccount() async {
+        let before = accountStatus
+        defer { if accountStatus != before { SyncLog.note("iCloud account: \(accountStatus)") } }
         do {
             let status = try await container.accountStatus()
             accountStatus = switch status {
@@ -119,7 +142,7 @@ final class HouseholdSync {
                 defaults.set(id.rawValue, forKey: "memberID")
             }
         } catch {
-            accountStatus = "error: \(error.localizedDescription)"
+            accountStatus = "error: \(SyncLog.words(error))"
         }
     }
 
@@ -148,9 +171,9 @@ final class HouseholdSync {
     /// or a yes taken back on the other phone is on this one before anything is sent. Nil when
     /// the fetch or the members can't be read: then nothing is sent.
     func freshParticipants() async -> Set<MemberID>? {
-        let started = Date()
-        await fetchNow()
-        guard let fetched = lastFetchAt, fetched >= started else { return nil }
+        // This fetch's own answer, not `lastFetchAt`: another one that ends meanwhile may have read
+        // the household before the off (Codex review of the sync fixes, 3).
+        guard await fetchNow(), !householdFetchFailed else { return nil }
         return await householdParticipants()
     }
 
@@ -343,15 +366,29 @@ final class HouseholdSync {
     func sendNow() async {
         guard let engine = writeTarget?.engine else { return }
         SyncLog.add("send: \(engine.state.pendingRecordZoneChanges.count) records waiting")
+        sendsRunning += 1
+        defer { sendsRunning -= 1 }
         do {
             try await Self.outsideCallbacks { try await engine.sendChanges() }
             SyncLog.add("send: done")
             clearSendProblem()
         } catch {
             SyncLog.add("send: threw \(String(reflecting: error))")
+            SyncLog.note("send failed: \(SyncLog.words(error))")
+            // Stopped, not refused (the app left the screen): the engine sends it again.
+            guard !Self.wasStopped(error) else { return }
             report(error, doing: "send changes")
             sendProblem = problem
         }
+    }
+
+    /// Sends what is still waiting after a fetch that worked. `scheduleUploads` sends only what is
+    /// new on the engine's list; an entry whose send failed (a bad signal) stays on that list and
+    /// waited for the engine's own time, even when the app was opened again (11 Dec 2026).
+    private func sendWhatStillWaits() {
+        if scheduleUploads() { return }
+        guard sendsRunning == 0, hasEntriesWaitingToSend else { return }
+        Task { await sendNow() }
     }
 
     /// A send problem goes once a later send works.
@@ -372,7 +409,9 @@ final class HouseholdSync {
 
     /// The app is going to the background: send everything now, inside a background task.
     func appDidEnterBackground() {
+        stopChecking()
         guard isStarted else { return }
+        SyncLog.note("app left the screen")
         store.applySync { $0.endUndoWindows() }
         let task = BackgroundTask(name: "Send feeds")
         scheduleUploads()
@@ -439,44 +478,184 @@ final class HouseholdSync {
 
     // MARK: Receiving
 
-    /// A push came in, or the app came to the foreground: fetch now, as the plan says.
-    func fetchNow() async {
-        guard isStarted else { return }
-        if accountAvailable == nil { await refreshAccount() }
+    /// Why this phone looks for the other phone's changes; for the log, and for how much is said.
+    enum FetchReason: String {
+        /// The app came to the screen.
+        case opened
+        /// Apple said something changed.
+        case push
+        /// The check every minute while the app is open.
+        case minute
+        /// A screen or an action that needs the newest entries.
+        case asked
+    }
+
+    /// How often an open app looks for changes by itself. A push usually comes first, but Apple
+    /// may hold pushes back (Low Power Mode, a busy phone), and then an app left open showed old
+    /// feeds until it was closed and opened (11 Dec 2026, `25-sync-fixes.md`).
+    nonisolated static let checkEvery: Duration = .seconds(60)
+
+    /// True when the check every minute is due.
+    nonisolated static func checkIsDue(lastTry: ContinuousClock.Instant?, fetchRunning: Bool,
+                                       notBefore: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+        if fetchRunning { return false }
+        if let notBefore, notBefore > now { return false }
+        guard let lastTry else { return true }
+        return lastTry.duration(to: now) >= checkEvery
+    }
+
+    /// The databases to fetch, the household's own first (`25-sync-fixes.md`): on the phone that
+    /// joined, this parent's private database holds no feeds, and it came first until 11 Dec 2026.
+    /// The check every minute needs only the household's.
+    nonisolated static func fetchOrder(household: CKDatabase.Scope?, onlyHousehold: Bool = false) -> [CKDatabase.Scope] {
+        if onlyHousehold, let household { return [household] }
+        return household == .shared ? [.shared, .private] : [.private, .shared]
+    }
+
+    /// Starts the check every minute. The app calls it when it comes to the screen.
+    func startChecking() {
+        guard AppConfig.syncEnabled, minuteChecks == nil else { return }
+        minuteChecks = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self else { return }
+                await checkIfDue()
+            }
+        }
+    }
+
+    private func stopChecking() {
+        minuteChecks?.cancel()
+        minuteChecks = nil
+    }
+
+    private func checkIfDue() async {
+        guard role != .notSetUp, UIApplication.shared.applicationState == .active,
+              Self.checkIsDue(lastTry: lastFetchTry, fetchRunning: fetchesRunning > 0,
+                              notBefore: checkNotBefore, now: .now) else { return }
+        await fetchNow(.minute)
+    }
+
+    /// A push came in, the app came to the foreground, or a minute went by with it open: fetch
+    /// now. True when this fetch read the household (before there is one, both databases).
+    @discardableResult
+    func fetchNow(_ reason: FetchReason = .asked) async -> Bool {
+        guard isStarted else { return false }
+        lastFetchTry = .now
+        fetchesRunning += 1
+        // Down as soon as the household's own database has answered: the other one may take long,
+        // and must not hold up the next check (Codex review of the sync fixes, 4).
+        var counted = true
+        func noLongerCounted() {
+            if counted { fetchesRunning -= 1 }
+            counted = false
+        }
+        defer { noLongerCounted() }
+        if reason == .opened {
+            SyncLog.note("app opened\(ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode on" : "")")
+        } else if reason == .push {
+            SyncLog.note("told of a change")
+        }
+        // Asked again each time until it says yes: iCloud can be "temporarily unavailable" for a
+        // moment, and one such answer stopped every fetch until the app was closed (11 Dec 2026).
+        // The parent's own ID may be what failed: without it no photo moves (Codex's second review, 2).
+        let accountWasAvailable = accountAvailable == true && memberID != nil
+        if !accountWasAvailable { await refreshAccount() }
         guard accountAvailable == true else {
             problem = Self.notSignedIn
-            return
+            return false
         }
-        blocked.removeAll()
-        let engines: [(CKSyncEngine, CKDatabase.Scope)] = [(privateEngine, .private), (sharedEngine, .shared)]
-            .compactMap { engine, scope in engine.map { ($0, scope) } }
+        // An entry iCloud refused is tried again when a parent opens the app, not every minute.
+        if reason != .minute { blocked.removeAll() }
         // Photos wait from the first engine's fetch to the last one's end, not just during each.
-        onEngineFetch?(true)
-        defer { onEngineFetch?(false) }
-        do {
-            for (engine, scope) in engines {
+        // The first check after the account is back is for them too: their run had stopped.
+        let quiet = reason == .minute && accountWasAvailable
+        if quiet { quietCheck = true } else { onEngineFetch?(true) }
+        defer { if quiet { quietCheck = false } else { onEngineFetch?(false) } }
+        // One database's failure never keeps the other one waiting, unless the phone is offline.
+        var failure: (any Error)?
+        var allWorked = true
+        var household = false
+        let wasSetUp = householdScope != nil
+        for scope in Self.fetchOrder(household: householdScope, onlyHousehold: reason == .minute) {
+            guard let engine = scope == .private ? privateEngine : sharedEngine else { continue }
+            do {
                 // The private engine (the owner's feeds) never waits for this; the shared one
                 // lists its zones first only while no owner is known (after a reinstall).
                 if scope == .shared { await learnSharedPhotosZones() }
                 let options = fetchOptions(for: scope)
                 try await Self.outsideCallbacks { try await engine.fetchChanges(options) }
+                if scope == householdScope {
+                    household = true
+                    noLongerCounted()
+                    householdArrived(reason)
+                }
+            } catch {
+                SyncLog.add("fetch (\(Self.key(scope))): threw \(String(reflecting: error))")
+                SyncLog.note("fetch failed (\(Self.key(scope)), \(reason.rawValue)): \(SyncLog.words(error))")
+                allWorked = false
+                if householdScope == nil || scope == householdScope { failure = failure ?? error }
+                if scope == householdScope { noLongerCounted() }
+                // Only the household's own database is checked every minute, so only its wait counts
+                // (Codex's second review, 3).
+                if scope == householdScope, let wait = (error as? CKError)?.retryAfterSeconds {
+                    checkNotBefore = .now + .seconds(wait)
+                }
+                if Self.isOffline(error) || Self.wasStopped(error) { break }
             }
-            lastFetchAt = Date()
-            if store.data.waitingForICloudSince != nil, !store.data.events.isEmpty,
-               store.data.hasFeedsBack(plannedFrom: defaults.plannedFeedStarts, now: Date()) {
-                // Every engine has fetched, and the feeds the alerts were planned from are back:
-                // the alerts are planned normally again (CEO review D18). An empty fetch (a share
-                // that has gone), or one without those feeds, leaves the phone waiting, for a day
-                // at most.
-                store.applySync { $0.waitingForICloudSince = nil }
-                SyncLog.add("file: filled again from iCloud")
-            }
-            if problem == Self.notSignedIn || problem == Self.offline { problem = nil }
-        } catch {
-            SyncLog.add("fetch: threw \(String(reflecting: error))")
-            report(error, doing: "fetch the other phone's changes")
         }
-        scheduleUploads()
+        // Before there is a household, both databases. Never when this fetch found that the
+        // household has gone (Codex's second review, 5).
+        if !household, !wasSetUp, householdScope == nil, allWorked {
+            household = true
+            householdArrived(reason)
+        }
+        guard household else {
+            // Stopped means the app left the screen. A minute's check that fails for a passing
+            // reason says nothing: the next one is a minute away.
+            if let failure, !Self.wasStopped(failure), reason != .minute || Self.parentCanHelp(failure) {
+                report(failure, doing: "fetch the other phone's changes")
+                fetchProblem = problem
+            }
+            scheduleUploads()
+            return false
+        }
+        if !householdFetchFailed, store.data.waitingForICloudSince != nil, !store.data.events.isEmpty,
+           store.data.hasFeedsBack(plannedFrom: defaults.plannedFeedStarts, now: Date()) {
+            // The household has been read, and the feeds the alerts were planned from are back:
+            // the alerts are planned normally again (CEO review D18). An empty fetch (a share
+            // that has gone), or one without those feeds, leaves the phone waiting, for a day
+            // at most.
+            store.applySync { $0.waitingForICloudSince = nil }
+            SyncLog.note("file: filled again from iCloud")
+        }
+        return true
+    }
+
+    /// The household's own database has been read: the screens say when, a message that it
+    /// couldn't be goes, and what still waits here is sent, without waiting for the other database.
+    private func householdArrived(_ reason: FetchReason) {
+        lastFetchAt = Date()
+        if reason != .minute { lastNewsAt = Date() }
+        if problem == Self.notSignedIn || problem == Self.offline || problem == fetchProblem { problem = nil }
+        fetchProblem = nil
+        sendWhatStillWaits()
+    }
+
+    /// The app or iOS ended the request; nothing is wrong, and it is done again later.
+    nonisolated static func wasStopped(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? CKError)?.code == .operationCancelled
+    }
+
+    nonisolated static func isOffline(_ error: any Error) -> Bool {
+        guard let code = (error as? CKError)?.code else { return false }
+        return code == .networkUnavailable || code == .networkFailure
+    }
+
+    /// An error a parent can do something about: no internet, or no iCloud account.
+    nonisolated static func parentCanHelp(_ error: any Error) -> Bool {
+        guard let code = (error as? CKError)?.code else { return false }
+        return isOffline(error) || code == .notAuthenticated || code == .accountTemporarilyUnavailable
     }
 
     /// Sets the plain message for the parents, and keeps the full error for the Tests screen.
@@ -490,6 +669,7 @@ final class HouseholdSync {
     }
 
     static let notSignedIn = "This phone isn't signed in to iCloud, so feeds don't reach the other phone. They are saved here."
+    static let storageFull = "The iCloud storage of the parent who shares the household is full. Feeds stay on this phone until there is space."
     static let offline = "No internet connection. Feeds are saved on this phone and go to the other phone when it's back."
 
     /// Plain words for an error, for the banner.
@@ -507,24 +687,36 @@ final class HouseholdSync {
     func handlePush() async -> UIBackgroundFetchResult {
         start()
         let before = store.data
-        await fetchNow()
+        await fetchNow(.push)
         return store.data == before ? .noData : .newData
     }
 
     func handle(_ event: CKSyncEngine.Event, scope: CKDatabase.Scope) async {
         switch event {
         case .willFetchChanges:
-            onEngineFetch?(true)
+            if quietCheck {
+                quietFetches.insert(scope)
+            } else {
+                quietFetches.remove(scope)
+                onEngineFetch?(true)
+            }
             if scope == householdScope { householdZoneFailedThisFetch = false }
 
         case .didFetchRecordZoneChanges(let fetched):
             if scope == householdScope, fetched.zoneID == writeTarget?.zoneID, let error = fetched.error {
                 householdZoneFailedThisFetch = true
                 SyncLog.add("fetch of the household zone failed: \(String(reflecting: error))")
+                SyncLog.note("fetch of the household failed: \(SyncLog.words(error))")
             }
 
         case .didFetchChanges:
-            onEngineFetch?(false)
+            if quietFetches.remove(scope) == nil {
+                onEngineFetch?(false)
+            } else if quietNews {
+                // A minute's check that brought something, such as a first: its photos may start.
+                quietNews = false
+                onSent?()
+            }
             // Only a fetch of the household that worked counts as "Checked with iCloud", and only
             // then are entries an older build left without a value read again, after the
             // household's own changes have arrived.
@@ -538,9 +730,10 @@ final class HouseholdSync {
 
         case .stateUpdate(let update):
             let state = try? JSONEncoder().encode(update.stateSerialization)
-            store.applySync { $0.syncState[Self.key(scope)] = state }
+            store.keepSyncState(state, for: Self.key(scope))
 
         case .accountChange(let change):
+            SyncLog.note("iCloud account changed")
             switch change.changeType {
             case .signIn:
                 problem = nil
@@ -572,6 +765,8 @@ final class HouseholdSync {
 
         case .fetchedRecordZoneChanges(let changes):
             SyncLog.add("fetched (\(Self.key(scope))): \(changes.modifications.map { "\($0.record.recordType) \($0.record.recordID.recordName)" }), deleted \(changes.deletions.count)")
+            SyncLog.note("got \(changes.modifications.count) (\(Self.key(scope)))")
+            if quietFetches.contains(scope) { quietNews = true }
             store.applySync { data in
                 for modification in changes.modifications {
                     Self.receive(modification.record, into: &data)
@@ -589,6 +784,7 @@ final class HouseholdSync {
                 }
             }
             lastFetchAt = Date()
+            lastNewsAt = Date()
             scheduleUploads()
 
         case .sentDatabaseChanges(let sent):
@@ -601,6 +797,7 @@ final class HouseholdSync {
             }
 
         case .sentRecordZoneChanges(let sent):
+            SyncLog.note("sent \(sent.savedRecords.count)\(sent.failedRecordSaves.isEmpty ? "" : ", not saved \(sent.failedRecordSaves.map { SyncLog.words($0.error) })")")
             SyncLog.add("sent records: saved \(sent.savedRecords.map { "\($0.recordType) \($0.recordID.recordName)" })")
             store.applySync { data in
                 for record in sent.savedRecords {
@@ -608,7 +805,8 @@ final class HouseholdSync {
                     let fields = RecordMapping.systemFields(of: record)
                     let revision = inFlight.removeValue(forKey: name) ?? -1
                     if data.events[name] != nil {
-                        data.didUploadEvent(name, sentRevision: revision, systemFields: fields, serverCreatedAt: record.creationDate)
+                        data.didUploadEvent(name, sentRevision: revision, systemFields: fields, serverCreatedAt: record.creationDate,
+                                            savedStart: RecordMapping.savedStart(of: record))
                     } else if let key = plainKey(cloudName: name, in: data) {
                         data.didUploadPlainRecord(key, sentRevision: revision, systemFields: fields)
                     }
@@ -618,7 +816,10 @@ final class HouseholdSync {
                 SyncLog.add("sent records: FAILED \(failure.record.recordType) \(failure.record.recordID.recordName), code \(failure.error.code.rawValue): \(String(reflecting: failure.error))")
                 handleFailedSave(failure.record, error: failure.error)
             }
-            if sent.failedRecordSaves.isEmpty, !sent.savedRecords.isEmpty { clearSendProblem() }
+            if sent.failedRecordSaves.isEmpty, !sent.savedRecords.isEmpty {
+                clearSendProblem()
+                if problem == Self.storageFull { problem = nil } // there is space again
+            }
             lastSendAt = Date()
             scheduleUploads()
             onSent?()
@@ -694,6 +895,20 @@ final class HouseholdSync {
         }
     }
 
+    /// The failures the sync engine sends again by itself, as Apple's sample lists them, with the
+    /// two that ask to wait. A stopped save (`operationCancelled`: the app left the screen while it
+    /// was on its way) was counted as refused until 11 Dec 2026: it said "Couldn't save a change"
+    /// and held the entry back until the app was opened again.
+    nonisolated static func engineTriesAgain(_ code: CKError.Code) -> Bool {
+        switch code {
+        case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited,
+             .notAuthenticated, .accountTemporarilyUnavailable, .operationCancelled:
+            true
+        default:
+            false
+        }
+    }
+
     private func handleFailedSave(_ record: CKRecord, error: CKError) {
         let name = record.recordID.recordName
         inFlight[name] = nil
@@ -720,11 +935,10 @@ final class HouseholdSync {
             }
         case .quotaExceeded:
             // Round 2, S8.
-            problem = "The iCloud storage of the parent who shares the household is full. Feeds stay on this phone until there is space."
+            problem = Self.storageFull
             blocked.insert(name)
-        case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited,
-             .notAuthenticated, .accountTemporarilyUnavailable:
-            break // The sync engine retries these by itself.
+        case let code where Self.engineTriesAgain(code):
+            break
         default:
             problem = "Couldn't save a change: \(error.localizedDescription)"
             sendProblem = problem

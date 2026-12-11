@@ -103,10 +103,7 @@ struct MoveOutScreen: View {
         made = nil
         working = "Getting the latest from iCloud…"
         Task {
-            let before = model.sync.lastFetchAt
-            await model.sync.fetchNow()
-            let fetched = model.sync.lastFetchAt
-            fresh = fetched != nil && fetched != before
+            fresh = await model.sync.fetchNow()
             let files = MediaFiles.appGroup()
             do throws(HouseholdMover.MakeFailure) {
                 let result = try await HouseholdMover.make(model.store.data, babyID: baby.name, me: me, files: files,

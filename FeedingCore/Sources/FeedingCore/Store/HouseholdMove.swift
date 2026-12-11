@@ -292,10 +292,9 @@ extension HouseholdData {
             // iCloud stamps its own time when this container first gets the record. Feeding Dev's
             // cap on a start from a phone whose clock ran fast is kept in the start itself, so the
             // alerts plan from the same moment in both apps (Codex review of the move).
-            if event.kind == .feed, let server = original.serverCreatedAt {
-                event.startedAt = min(original.startedAt, server.addingTimeInterval(Event.serverClockAllowance))
-            }
+            if event.kind == .feed { event.startedAt = original.effectiveStart(now: .distantFuture) }
             event.serverCreatedAt = nil
+            event.savedStart = nil
             if let stamps = payload?.stamps {
                 payload?.stamps = stamps.mapValues { FieldStamp(at: $0.at, by: map($0.by)) }
             }

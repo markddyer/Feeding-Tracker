@@ -55,6 +55,13 @@ enum RecordMapping {
             .compactMap { key, value in value.map { (key, $0) } }
     }
 
+    /// The start in iCloud's copy and when iCloud saved that copy (`Event.savedStart`). Nil for a
+    /// record iCloud hasn't saved.
+    static func savedStart(of record: CKRecord) -> SavedStart? {
+        guard let start = record["startedAt"] as? Date, let at = record.modificationDate else { return nil }
+        return SavedStart(start: start, at: at)
+    }
+
     /// Nil when a required top-level field is missing.
     static func event(from record: CKRecord) -> Event? {
         guard record.recordType == "Event",
@@ -78,6 +85,7 @@ enum RecordMapping {
             schemaVersion: (record["schemaVersion"] as? Int64).map(Int.init) ?? 1,
             payload: record.encryptedValues["payload"] as? Data,
             serverCreatedAt: record.creationDate,
+            savedStart: savedStart(of: record),
             doneBy: (record.encryptedValues["doneBy"] as? String).map(MemberID.init(rawValue:)),
             wakeID: record.encryptedValues["wakeID"] as? String,
             gotUpBy: (record.encryptedValues["gotUpBy"] as? String).map(MemberID.init(rawValue:)),

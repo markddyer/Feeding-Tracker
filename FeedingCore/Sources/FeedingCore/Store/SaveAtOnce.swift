@@ -11,7 +11,7 @@ extension HouseholdData {
     ///
     /// So every change to what `reconcile` reads is written at once: a feed added, deleted,
     /// discarded or put back, made another kind or moved to another baby, or its start moved
-    /// either way (`Event.effectiveStart`: its own time, or the server's when this phone's clock ran
+    /// either way (`Event.effectiveStart`: its own time, or an earlier one when a phone's clock ran
     /// fast); and any change to the settings, the rota, the night claims, the "seen it" answers or
     /// the members. A feed's end or details, and every other kind of entry, are written in the
     /// background: the alarms never read them.

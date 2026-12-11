@@ -73,8 +73,9 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         AppModel.shared.reconciler.appCameToForeground()
+        AppModel.shared.sync.startChecking()
         Task {
-            await AppModel.shared.sync.fetchNow()
+            await AppModel.shared.sync.fetchNow(.opened)
             AppModel.shared.media.kick()
             // Videos waiting to be made smaller, and copies to Photos not yet made, carry on.
             AppModel.shared.videos.kick()

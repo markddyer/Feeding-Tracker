@@ -159,6 +159,15 @@ final class HouseholdStore {
         onDataChange?()
     }
 
+    /// Keeps a sync engine's own place in iCloud's changes. Nothing on the screens, the alarms or
+    /// the watch comes from it, so unlike `applySync` it sets nothing else going: an open app
+    /// fetches every minute, and each fetch can move it (`25-sync-fixes.md`).
+    func keepSyncState(_ state: Data?, for key: String) {
+        guard data.syncState[key] != state else { return }
+        data.syncState[key] = state
+        save()
+    }
+
     /// Waits for every save asked for so far, holding up the main thread. For tests, and the
     /// speed check.
     func waitForSaves() {

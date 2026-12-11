@@ -25,6 +25,10 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
     }
     /// When the server created the record (`CKRecord.creationDate`). Nil until it has uploaded.
     public var serverCreatedAt: Date?
+    /// The start iCloud last saved for this entry and when it saved it, by iCloud's clock. Only on
+    /// this phone (worked out from `CKRecord.modificationDate`, never a record field). Nil until it
+    /// has uploaded or been fetched, and on entries an older build put in the file.
+    public var savedStart: SavedStart?
     /// Who did it, when a parent chose (`docs/planning/09-who-does-what.md`, R2). Nil means the
     /// starting rule decides (`WhoDidIt`). An encrypted record field (engineering review E1);
     /// `reconcile` never reads it. Never cleared once set; its stamp is in the payload.
@@ -45,7 +49,7 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
     /// before it was added, so the file reads and writes exactly as it did (`24-faster-screens.md`).
     private enum CodingKeys: String, CodingKey {
         case id, babyID, kind, startedAt, endedAt, timeZoneID, loggedBy, createdAt, modifiedAt, deletedAt
-        case schemaVersion, payload, serverCreatedAt, doneBy, wakeID, gotUpBy, gotUpFor
+        case schemaVersion, payload, serverCreatedAt, savedStart, doneBy, wakeID, gotUpBy, gotUpFor
     }
 
     /// The details, unpacked once and kept while the payload stays the same. Nil when the payload
@@ -66,6 +70,7 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
         schemaVersion: Int = 1,
         payload: Data? = nil,
         serverCreatedAt: Date? = nil,
+        savedStart: SavedStart? = nil,
         doneBy: MemberID? = nil,
         wakeID: String? = nil,
         gotUpBy: MemberID? = nil,
@@ -84,6 +89,7 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
         self.schemaVersion = schemaVersion
         self.payload = payload
         self.serverCreatedAt = serverCreatedAt
+        self.savedStart = savedStart
         self.doneBy = doneBy
         self.wakeID = wakeID
         self.gotUpBy = gotUpBy
@@ -107,24 +113,65 @@ public struct Event: Hashable, Sendable, Identifiable, Codable {
         return gotUpBy
     }
 
-    /// How long after the server created the record a start time may be. Guards against the
-    /// logging phone's clock running fast.
+    /// How far a phone's clock may be ahead of iCloud's before it counts as running fast.
     public static let serverClockAllowance: TimeInterval = 60
 
-    /// The start time the alerts are measured from.
+    /// The start time the alerts are measured from, and the one Home, the widgets and the watch
+    /// show. It is `startedAt`, except where a phone's clock ran fast (`25-sync-fixes.md`):
     ///
-    /// It is never later than the server's creation time plus one minute, and never later than
-    /// `now`. Both caps can only move an alert earlier, never later.
+    /// - The phone that logged it was ahead of iCloud (`createdAt` against `serverCreatedAt`): the
+    ///   start moves back by as much as that phone was ahead.
+    /// - The start is later than the moment iCloud saved it (`savedStart`): nothing can start after
+    ///   it was saved, so it counts from that moment plus one minute.
+    /// - It is never later than `now`.
+    ///
+    /// All three only move a start earlier, so a fast clock can never make an alert late. A start a
+    /// parent moves later by hand is kept: until 11 Dec 2026 it was held at the time the entry was
+    /// first uploaded, so Home and the alarms stayed on the old start while History showed the new.
     public func effectiveStart(now: Date) -> Date {
         var start = startedAt
         if let serverCreatedAt {
-            start = min(start, serverCreatedAt.addingTimeInterval(Event.serverClockAllowance))
+            let ahead = createdAt.timeIntervalSince(serverCreatedAt) - Event.serverClockAllowance
+            if ahead > 0 { start = start.addingTimeInterval(-ahead) }
+        }
+        // Only for the start iCloud saved: one changed on this phone since then waits for its own.
+        if let savedStart, savedStart.isFor(startedAt) {
+            start = min(start, savedStart.at.addingTimeInterval(Event.serverClockAllowance))
         }
         return min(start, now)
     }
 
     /// True for a feed that hasn't been deleted.
     public var isLiveFeed: Bool { kind == .feed && deletedAt == nil }
+}
+
+/// A start as iCloud saved it: which one, and when (`Event.savedStart`).
+public struct SavedStart: Hashable, Sendable, Codable {
+    public var start: Date
+    /// iCloud's clock, never a phone's.
+    public var at: Date
+
+    public init(start: Date, at: Date) {
+        self.start = start
+        self.at = at
+    }
+
+    /// True when this is about `start`. iCloud keeps dates to the millisecond, so the same start
+    /// can differ by less than that.
+    func isFor(_ start: Date) -> Bool { abs(self.start.timeIntervalSince(start)) < 0.01 }
+
+    /// The earliest known save of `start`, if any of `known` is about it.
+    static func of(_ start: Date, in known: [SavedStart?]) -> SavedStart? {
+        known.compactMap { $0 }.filter { $0.isFor(start) }.min { $0.at < $1.at }
+    }
+
+    /// `new`, or the earlier save of the same start that this phone already knows. A later save
+    /// that changed only the details must not make the start's own limit later.
+    static func keeping(_ known: SavedStart?, _ new: SavedStart?) -> SavedStart? {
+        guard let new else { return known }
+        guard let known, known.isFor(new.start), known.at < new.at else { return new }
+        return known
+    }
 }
 
 extension Collection where Element == Event {

@@ -117,8 +117,9 @@ struct ContentView: View {
             savedTab = tab.rawValue
             lookAtCards()
         }
-        // A sync that brings the other parent's yes or late entries (step 2 O7).
-        .onChange(of: model.sync.lastFetchAt) { lookAtCards() }
+        // A sync that brings the other parent's yes or late entries (step 2 O7); never the check
+        // every minute that brings nothing, which would ask for a card again each time.
+        .onChange(of: model.sync.lastNewsAt) { lookAtCards() }
         .onAppear {
             #if FEEDING_DEV
             guard UserDefaults.standard.string(forKey: "startTab") == nil else { return }

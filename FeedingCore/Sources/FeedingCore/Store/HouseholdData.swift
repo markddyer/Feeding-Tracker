@@ -461,10 +461,12 @@ public struct HouseholdData: Hashable, Sendable, Codable {
 
     /// iCloud saved an event. `sentRevision` is the `localRevision` that was sent; changes made
     /// since then stay waiting.
-    public mutating func didUploadEvent(_ id: String, sentRevision: Int, systemFields: Data, serverCreatedAt: Date?) {
+    public mutating func didUploadEvent(_ id: String, sentRevision: Int, systemFields: Data, serverCreatedAt: Date?,
+                                        savedStart: SavedStart? = nil) {
         guard var stored = events[id] else { return }
         stored.systemFields = systemFields
         stored.event.serverCreatedAt = stored.event.serverCreatedAt ?? serverCreatedAt
+        stored.event.savedStart = SavedStart.keeping(stored.event.savedStart, savedStart)
         if stored.localRevision == sentRevision {
             stored.changedFields = []
             stored.keptChangedFields = []
@@ -492,6 +494,8 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         // A newer build's change in it that was never sent is lost: this build can't send or merge
         // it, and iCloud's copy (with any feed in it, for the alerts) is the one it can use.
         keptEvents[server.id] = nil
+        var server = server
+        server.savedStart = SavedStart.keeping(events[server.id]?.event.savedStart, server.savedStart)
         guard var stored = events[server.id], stored.needsUpload, !stored.changedFields.isEmpty else {
             let previous = events[server.id]
             let revision = previous?.localRevision ?? 0
@@ -504,6 +508,7 @@ public struct HouseholdData: Hashable, Sendable, Codable {
                 let healed = merge(local: previous.snapshot, server: EventSnapshot(event: server), changedLocally: [])
                 if !healed.applied.isEmpty, var event = try? healed.snapshot.encoded() {
                     event.serverCreatedAt = server.serverCreatedAt ?? previous.event.serverCreatedAt
+                    event.savedStart = server.savedStart
                     incoming.event = event
                     incoming.changedFields = healed.applied
                     incoming.needsUpload = true
@@ -549,6 +554,8 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         }
         var merged = (try? result.snapshot.encoded()) ?? server
         merged.serverCreatedAt = server.serverCreatedAt ?? stored.event.serverCreatedAt
+        // The limit belongs to the start that won, this phone's or iCloud's.
+        merged.savedStart = SavedStart.of(merged.startedAt, in: [stored.event.savedStart, server.savedStart]) ?? server.savedStart
         stored.event = merged
         stored.changedFields = result.applied
         stored.needsUpload = !result.applied.isEmpty
