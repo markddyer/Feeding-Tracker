@@ -137,6 +137,7 @@ The app reschedules everything when it launches and whenever the iOS version has
   - Such a change is **pending** until the other phone confirms it has seen it ("seen by Parent B ✓").
   - Until then, the phone that made the change alerts **as if it were on duty**, using the **stricter** of the old and new settings.
   - This stops a delayed sync from leaving nobody on duty.
+  - **The last feed moved to an earlier time, or deleted, with no signal** (the users' choice A, 11 Dec 2026): the phone on duty still counts from the later start, so the phone that made the change alerts as if on duty too, until iCloud has the change (`FeedCorrection`, `25-sync-fixes.md`). It needs no "seen it": it ends when the change is sent.
 - **Morning:** the off-duty parent's phone keeps last night's rules until that parent opens the app or their own "lie in until" time passes. A phone that hasn't caught up can't ring someone who is still asleep.
 - **The backup alarm is on by default and in Phase 1** (the user's choice, 14 November 2026). It replaces the earlier idea of an optional backup that was off by default. It follows the main alert: turning alerts off turns it off too.
 

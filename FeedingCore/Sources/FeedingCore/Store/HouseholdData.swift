@@ -25,6 +25,8 @@ public struct StoredEvent: Hashable, Sendable, Codable {
     /// What Undo puts back for a first's delete or a photo taken out, held on this phone until
     /// `uploadNotBefore` (outside review O6). Gone once the change is sent.
     public var heldUndo: HeldUndo?
+    /// The feed as iCloud may still hold it, while a change to it waits (`FeedCorrection`).
+    public var feedInICloud: FeedInICloud?
 
     public var snapshot: EventSnapshot { EventSnapshot(event: event) }
 }
@@ -70,7 +72,7 @@ public struct HeldUndo: Hashable, Sendable, Codable {
 
 extension StoredEvent {
     private enum CodingKeys: String, CodingKey {
-        case event, changedFields, needsUpload, uploadNotBefore, systemFields, localRevision, heldUndo
+        case event, changedFields, needsUpload, uploadNotBefore, systemFields, localRevision, heldUndo, feedInICloud
     }
 
     /// Reads the changed fields by name, so one this build doesn't know is kept, not fatal.
@@ -85,6 +87,7 @@ extension StoredEvent {
         systemFields = try container.decodeIfPresent(Data.self, forKey: .systemFields)
         localRevision = try container.decode(Int.self, forKey: .localRevision)
         heldUndo = try? container.decodeIfPresent(HeldUndo.self, forKey: .heldUndo)
+        feedInICloud = try? container.decodeIfPresent(FeedInICloud.self, forKey: .feedInICloud)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -96,6 +99,7 @@ extension StoredEvent {
         try container.encodeIfPresent(systemFields, forKey: .systemFields)
         try container.encode(localRevision, forKey: .localRevision)
         try container.encodeIfPresent(heldUndo, forKey: .heldUndo)
+        try container.encodeIfPresent(feedInICloud, forKey: .feedInICloud)
     }
 }
 
@@ -299,6 +303,15 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         after.event.modifiedAt = now
         guard let encoded = try? after.encoded() else { return false }
         stored.event = encoded
+        // Only a feed's own change can move the last feed; every other one skips the search.
+        var movesLastFeed = false
+        if FeedInICloud(before.event) != FeedInICloud(encoded) {
+            let baby = before.event.babyID
+            let others = allEvents.filter { $0.id != id }
+            let last = (others + [before.event]).latestFeedStart(babyID: baby, now: .distantFuture) ?? .distantPast
+            movesLastFeed = ((others + [encoded]).latestFeedStart(babyID: baby, now: .distantFuture) ?? .distantPast) < last
+        }
+        stored.noteFeedInICloud(before: before.event, wasWaiting: stored.needsUpload, movesLastFeed: movesLastFeed, now: now)
         stored.changedFields.formUnion(changed)
         stored.needsUpload = true
         stored.localRevision += 1
@@ -472,6 +485,9 @@ public struct HouseholdData: Hashable, Sendable, Codable {
             stored.keptChangedFields = []
             stored.needsUpload = false
             stored.heldUndo = nil
+            stored.feedInICloud = nil
+        } else if let savedStart {
+            stored.noteFeedSaved(savedStart)
         }
         events[id] = stored
     }
@@ -549,6 +565,7 @@ public struct HouseholdData: Hashable, Sendable, Codable {
             stored.event = server
             stored.changedFields = []
             stored.needsUpload = false
+            stored.feedInICloud = nil
             events[server.id] = stored
             return .keptNewerVersion(dropped: result.overruled)
         }
@@ -559,6 +576,7 @@ public struct HouseholdData: Hashable, Sendable, Codable {
         stored.event = merged
         stored.changedFields = result.applied
         stored.needsUpload = !result.applied.isEmpty
+        stored.feedInICloud = stored.needsUpload ? FeedInICloud(server, changedAt: stored.feedInICloud?.changedAt) : nil
         events[server.id] = stored
         return .merged(applied: result.applied, overruled: result.overruled)
     }

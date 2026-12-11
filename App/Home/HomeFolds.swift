@@ -223,6 +223,8 @@ struct TonightCard: View {
         }
         if !facts.data.unacknowledgedChanges(by: me).isEmpty {
             then = "Waiting for \(facts.otherName.map { "\($0)'s phone" } ?? "the other phone")"
+        } else if facts.correctionWaits {
+            then = "Last change not sent"
         }
         return [who] + [then].compactMap { $0 }
     }

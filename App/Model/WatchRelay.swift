@@ -62,7 +62,10 @@ final class WatchRelay: NSObject {
         let earlier = Self.earlierReceipts()
         let (outcome, saved) = model.store.changeChecked { data -> WatchOutcome in
             if let earlier, data.watchReceipts.results.isEmpty { data.watchReceipts = earlier }
+            let before = data
             let outcome = body(&data)
+            // The tap may have waited for this phone: its alerts follow a correction from now.
+            data.correctionsArrived(since: before, now: Date())
             data.watchReceipts.record(id, outcome, at: Date())
             return outcome
         }

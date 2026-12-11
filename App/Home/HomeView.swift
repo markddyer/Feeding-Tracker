@@ -318,6 +318,11 @@ struct HomeFacts {
         names.first { $0.key != me }?.value
     }
 
+    /// This phone's change of the last feed to an earlier time, or its delete, still waits to be
+    /// sent, and until it is, this phone alerts as if on duty at night (`FeedCorrection`). Never in
+    /// the first minute, so a change that goes straight out says nothing.
+    var correctionWaits: Bool { data.correctionRings(babyID: babyID, me: me, now: now) }
+
     /// This parent's latest feed, when the other parent finished it for them in the last two
     /// hours and it has no sides or bottle amounts yet, so this phone can offer to add them. (A
     /// bottle-only parent's feed already has its bottle from the start, without the amount.)
@@ -866,6 +871,10 @@ struct TonightLines: View {
             }
             if waiting {
                 Text("Waiting for \(facts.otherName.map { "\($0)'s phone" } ?? "the other phone") to see your change. Until then, this phone alerts as if on duty.")
+                    .feedText(.subheadline)
+                    .foregroundStyle(Theme.textMuted)
+            } else if facts.correctionWaits {
+                Text("Your change to the last feed hasn't been sent yet. Until it is, this phone alerts as if on duty.")
                     .feedText(.subheadline)
                     .foregroundStyle(Theme.textMuted)
             }

@@ -88,11 +88,63 @@ longer pauses the check every minute (3); a check every minute can end the wait 
 "storage is full" message goes once a save works again (6).
 
 Not changed:
-- **An offline correction to an earlier start** (2, there before this work): the off-duty phone
-  that makes it gives the main alarm to the on-duty phone, which doesn't know yet. The first alarm
-  is then the backup, 30 minutes later, on the phone that made the change. In `TODOS.md`.
+- **An offline correction to an earlier start** (2, there before this work): left out of build 24,
+  and built after it ("A correction that waits to be sent", below).
 - **A failed AI card tried again when any entry arrives** (8): as before this work, and held by the
   cards' own limit of calls. The checks bring no more entries than the pushes did.
+
+## A correction that waits to be sent (Parent A's choice A, 11 Dec 2026, after build 24)
+
+**The gap.** At night, the parent who is *not* on duty moves the last feed to an **earlier** time,
+or deletes it, with no signal. Their phone left the main alarm to the phone on duty, which hadn't
+heard and still counted from the later start. The first alarm at the right time was the backup, 30
+minutes after the window closed. The other choice (B) was to leave it.
+
+**The rule** (`FeedCorrection.swift`, `reconcile`'s `corrections`). While iCloud may still hold a
+later start for the last feed than this phone does, this phone alerts as if on duty, in its own
+parent's style. It ends when iCloud has the change. It only ever adds alerts.
+
+- **What iCloud may hold** is kept beside the waiting change (`StoredEvent.feedInICloud`, on this
+  phone only). It is the copy before the first change that waits. If a waiting entry may have gone
+  out with its answer lost (past its undo window), the later of the two starts counts. When iCloud's
+  own copy arrives, that one counts.
+- **A minute's grace.** With a signal a change is sent in a second or two. So an alert that only
+  this rule asks for, and whose time the change moved into the past, goes off one minute after the
+  change, not at once. An alert still to come keeps its own time. Only the strongest one is moved;
+  and none if the phone on duty had already rung by then, or if the backup is due in that minute or
+  before it: the backup must never wait for another alarm.
+- **A move of under a minute** is left out.
+- **Nothing changes** for the phone on duty, by day, on a "Both phones tonight" night, or for a
+  start moved later, a new feed, or an older feed.
+- **Home says so** once the change has waited a minute, if this phone's next alert falls in a night
+  the other parent has (`correctionRings`): "Your change to the last feed hasn't been sent yet. Until it is, this phone alerts as if on duty." (on
+  the open Duo's card: "Last change not sent").
+
+Tests: `FeedCorrectionTests` (core), `FeedCorrectionAlertTests` (the app's own plan of alerts). To
+see Home's words: `-sampleData YES -sampleCorrection YES`, at an hour when the alert falls at night.
+
+**Codex's review** (`gpt-6.2-sol`, high effort, 11 findings). Fixed: the backup could wait up to a
+minute for a moved follow-up (1); an alert a few seconds away was held back for the minute (2); a
+change to an older feed, or a change of who is on duty, could ring the same close again (4, 5); a
+clock set back kept moving the alert (6); a note written during the send kept the rule going (7); a
+correction made by a merge wasn't in the file before its alarm was set (8); Home's words followed
+tonight's rota, not the alerts (11). Known limits, each with the backup still there:
+- The app stopped in the third of a second between saving the change and setting its alarms, and
+  opened again only after the moved alert's minute (3).
+- A correction already waiting, unsent, when the app is updated to this build (9).
+- Undo of a new feed while it is being sent, on a phone whose clock jumps back at that moment (10,
+  there before this work).
+
+**A second round** (8 findings). Fixed: a tap on the watch that reached the phone late had used up its
+minute, so the moved alert was missed (2: the minute starts when the tap arrives,
+`correctionsArrived`); an alert due in the moment of the save was missed (3); a corrected start then
+moved a little later rang the passed alert again (5: only a move to an earlier time starts the
+minute); the end of a correction is saved at once too (7). Known limits, each an alert too many, under
+a minute late, or a missing line on Home, and each needing two things in the same moment:
+- The other parent takes the night in the same pass as the correction: a main alarm caught up then
+  can go off a minute later (1), or the same close can ring twice (4).
+- A note saved while a delete is being sent keeps this phone alerting until the note is sent (6).
+- Home says nothing when the only alert the rule adds at night is the gentle "window opens" nudge (8).
 
 ## The log
 
@@ -116,3 +168,5 @@ An older build still uses the old limit. A phone left on it only rings early, ne
 - With both apps open, a feed logged on one shows on the other within about a minute, also in Low
   Power Mode.
 - The log can be copied off both phones.
+- A correction in Airplane Mode at night, on the phone that is not on duty: its main alarm rings,
+  and goes again once the phone is back online.

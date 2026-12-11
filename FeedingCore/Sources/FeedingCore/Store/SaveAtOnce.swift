@@ -27,6 +27,8 @@ extension HouseholdData {
         for (id, stored) in events where stored.event.isLiveFeed {
             if before.events[id]?.event.isLiveFeed != true { return true }
         }
-        return false
+        // A correction that waits to be sent, made or changed (by a merge, say), or sent now: this
+        // phone alerts as if on duty because of it (`FeedCorrection`).
+        return feedCorrections(now: .distantFuture) != before.feedCorrections(now: .distantFuture)
     }
 }

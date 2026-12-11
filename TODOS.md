@@ -27,9 +27,3 @@ Work put off on purpose, with why. Each item names where it was decided.
 - **Checked 3 Dec 2026: the bottle-amount wheels are safe, no change made** (`AmountWheel` in `App/Design/Components.swift`, `LeftWheel` in `App/Home/FeedControls.swift`, the "Left" picker in `App/Home/EventEditor.swift`, each `.frame(height: 130).clipped()`).
   - **Why it was asked:** on 2 Dec 2026 Change time's time wheel, cut the same way, took touches over its full height, and a tap on "10 min earlier" turned its hidden hours (build 20 shows that wheel whole).
   - **What the check found:** `WheelTapFlowTests` taps each button beside a bottle or pump wheel at the edge nearest the wheel (Start and Cancel under the made-up wheel, the "Made up" row and Save around "How much left?", the form's bottle row and "Add how much was made up", the pump's Save under two wheels side by side). Every tap pressed its button and every wheel kept its amount, twice over. The amount wheels are plain pickers, which take touches only where they show; the time wheel was a date picker, which doesn't. The tests stay, so a later change that breaks this is caught.
-
-## Alarms (Codex's review of the sync fixes, 11 Dec 2026)
-
-- **A start moved earlier with no signal, at night, by the parent who is not on duty.** Their phone gives the main alarm to the phone on duty, which hasn't heard of the change and still has the later time. The first alarm is then the backup, 30 minutes after the window closes, on the phone that made the change. Deleting the last feed the same way does the same.
-  - **Why it is here:** the acknowledgement rule covers the rota and the settings, not feeds, and this was so before the sync fixes. It needs a decision, as the fix makes the phone of the parent who is asleep ring at night in this case.
-  - **A way:** until iCloud has the change, the phone that made it alerts as if on duty (`reconcile`'s `pendingChanges`). Effort S to M. See `docs/planning/25-sync-fixes.md`.

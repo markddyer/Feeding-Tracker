@@ -14,6 +14,7 @@ import UIKit
 /// Add `-sampleDuplicate YES` for the last feed and the last nappy logged on both phones, and
 /// `-sampleNightAsk` with `fromOther`, `mine`, `declined`, `meOnDuty`, `noRota` or `takenByOther` for
 /// an ask to take tonight. `-sampleBreastfeeder other` (or `me`, `nobody`) answers "Who breastfeeds?".
+/// `-sampleCorrection YES` moves the last feed 15 minutes earlier, not sent yet.
 /// `-sampleWindow open` (or `closed`, `alertsOff`) moves the window bar's times.
 /// `-sampleInsightYes` (`me`, `other`, `both`, `otherOff`, `meOff`) gives AI insights' yeses, and
 /// `-sampleWrong 2` that many "this was wrong" reports.
@@ -230,6 +231,13 @@ enum SampleData {
             if ask == "takenByOther" {
                 data.askNight(tonight, by: me, now: now.addingTimeInterval(-300))
                 data.claimNight(tonight, by: other, now: now.addingTimeInterval(-120))
+            }
+            // `-sampleCorrection YES`: this parent moved the last feed 15 minutes earlier two
+            // minutes ago, and it hasn't been sent (`FeedCorrection`). Sam is on tonight; Home says
+            // so when the alert falls at night.
+            if defaults.bool(forKey: "sampleCorrection"),
+               let last = data.allEvents.filter(\.isLiveFeed).max(by: { $0.startedAt < $1.startedAt }) {
+                data.edit(last.id, by: me, now: now.addingTimeInterval(-120)) { $0.event.startedAt -= 900 }
             }
             if defaults.bool(forKey: "sampleInsightCard") {
                 addInsightCards(&data, me: me, other: other, now: now)

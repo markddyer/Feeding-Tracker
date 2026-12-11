@@ -48,6 +48,8 @@ public let followUpDelay: TimeInterval = 10 * 60
 ///   - settings: the shared household settings.
 ///   - roster: the rota and the night claims.
 ///   - pendingChanges: changes waiting for the other phone to confirm them.
+///   - corrections: babies whose last feed this phone moved earlier or deleted, in a change iCloud
+///     doesn't have yet (`HouseholdData.feedCorrections`): for them it alerts as if on duty.
 ///   - me: the parent and phone this runs on.
 ///   - now: the current time. Alerts at or before it are left out.
 /// - Returns: the alerts, sorted by fire date.
@@ -56,11 +58,12 @@ public func reconcile(
     settings: HouseholdSettings,
     roster: DutyRoster,
     pendingChanges: [PendingChange],
+    corrections: [String: FeedCorrection] = [:],
     me: Me,
     now: Date
 ) -> [DesiredAlert] {
-    let alerts = everyAlert(events: events, settings: settings, roster: roster, pendingChanges: pendingChanges, me: me,
-                            now: now)
+    let alerts = everyAlert(events: events, settings: settings, roster: roster, pendingChanges: pendingChanges,
+                            corrections: corrections, me: me, now: now)
     let future = alerts.filter { $0.fireDate > now }
     return separatingAlarmMinutes(future).sorted { ($0.fireDate, $0.key) < ($1.fireDate, $1.key) }
 }
@@ -72,6 +75,7 @@ func everyAlert(
     settings: HouseholdSettings,
     roster: DutyRoster,
     pendingChanges: [PendingChange],
+    corrections: [String: FeedCorrection] = [:],
     me: Me,
     now: Date
 ) -> [DesiredAlert] {
@@ -83,6 +87,7 @@ func everyAlert(
         if let previous = change.previousSettings { effective = effective.stricter(with: previous) }
     }
     let rules = AlertRules(settings: effective, roster: roster, me: me, forcedOnDuty: !myPending.isEmpty)
+    let asIfOnDuty = AlertRules(settings: effective, roster: roster, me: me, forcedOnDuty: true)
 
     guard effective.window.alertsEnabled else { return [] }
 
@@ -100,19 +105,31 @@ func everyAlert(
             if style == .loudAlarm { add(purpose, .alarm, at: date) }
         }
 
+        let correction = corrections[baby]
+        let followUpAt = window.closesAt.addingTimeInterval(followUpDelay)
+        let backupAt = window.closesAt.addingTimeInterval(effective.window.backupAfterClose)
+        /// Adds an alert in this phone's own style at `date`, or, where it would stay silent while
+        /// its correction waits to be sent, as if on duty. One the correction moved up to the
+        /// minute of a stronger alert, `next`, is left to that one: two alarms never share a minute,
+        /// and the backup must not be the one that waits (`separatingAlarmMinutes`).
+        func addForDuty(_ purpose: DesiredAlert.Purpose, at date: Date, next: Date) {
+            if let style = rules.style(at: date) {
+                addInStyle(style, purpose, at: date)
+            } else if let correction {
+                let due = correction.due(date, window: effective.window, now: now)
+                guard due == date || alarmMinute(due) < alarmMinute(next), let style = asIfOnDuty.style(at: due) else { return }
+                addInStyle(style, purpose, at: due)
+            }
+        }
+
         if me.preferences.windowOpensNudge, window.opensAt < window.closesAt,
-           rules.style(at: window.opensAt) != nil {
+           (correction == nil ? rules : asIfOnDuty).style(at: window.opensAt) != nil {
             add(.windowOpens, .notification, at: window.opensAt)
         }
-        if let style = rules.style(at: window.closesAt) {
-            addInStyle(style, .windowCloses, at: window.closesAt)
-        }
-        let followUpAt = window.closesAt.addingTimeInterval(followUpDelay)
-        if let style = rules.style(at: followUpAt) {
-            addInStyle(style, .followUp, at: followUpAt)
-        }
+        addForDuty(.windowCloses, at: window.closesAt, next: followUpAt)
+        addForDuty(.followUp, at: followUpAt, next: backupAt)
         // The backup rings on both phones, day or night, whatever each parent chose.
-        addInStyle(.loudAlarm, .backup, at: window.closesAt.addingTimeInterval(effective.window.backupAfterClose))
+        addInStyle(.loudAlarm, .backup, at: backupAt)
     }
 
     return alerts
@@ -128,11 +145,13 @@ public func passedAlerts(
     settings: HouseholdSettings,
     roster: DutyRoster,
     pendingChanges: [PendingChange],
+    corrections: [String: FeedCorrection] = [:],
     me: Me,
     now: Date
 
 ) -> [DesiredAlert] {
-    everyAlert(events: events, settings: settings, roster: roster, pendingChanges: pendingChanges, me: me, now: now)
+    everyAlert(events: events, settings: settings, roster: roster, pendingChanges: pendingChanges,
+               corrections: corrections, me: me, now: now)
         .filter { $0.fireDate <= now }
 }
 

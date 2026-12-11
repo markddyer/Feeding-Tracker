@@ -105,22 +105,11 @@ final class Reconciler {
                 // save, 2). Not saved: nothing is sent, and the next pass tries again.
                 _ = store.changeChecked { $0.acknowledgeChanges(by: me, now: now) }
             }
-            var state = store.data.householdState
-            if sync.memberID == nil {
-                // This parent isn't known yet (no iCloud): alert as if on duty every night.
-                state.rota = nil
-                state.claims = []
-            }
-            let me = Me(id: sync.memberID ?? "this-phone", preferences: preferences,
-                        lastForegroundAt: defaults.object(forKey: "lastForegroundAt") as? Date)
-            let roster = state.roster(for: me.id)
             planned = store.data
-            let desired = reconcile(events: planned.allEvents, settings: state.settings, roster: roster,
-                                    pendingChanges: state.pendingChanges, me: me, now: now)
-            // Alerts a change moved into the past before they went off: the scheduler sets them
-            // off at once if this phone still had them set for later (`catchUpAlerts`).
-            let passed = passedAlerts(events: planned.allEvents, settings: state.settings, roster: roster,
-                                      pendingChanges: state.pendingChanges, me: me, now: now)
+            let timeZone = planned.householdSettings.timeZone
+            let (desired, passed) = Self.alerts(for: planned, member: sync.memberID, preferences: preferences,
+                                                lastForegroundAt: defaults.object(forKey: "lastForegroundAt") as? Date,
+                                                now: now)
             let events = planned.allEvents
             let babies = Set(events.filter(\.isLiveFeed).map(\.babyID))
             let latest = Dictionary(uniqueKeysWithValues: babies.compactMap { baby in
@@ -135,12 +124,12 @@ final class Reconciler {
             // is set. Never in Feeding.
             let silenced = AppConfig.alertsOff
             if let applyAlerts {
-                await applyAlerts(silenced ? [] : desired, silenced ? [:] : latest, now, state.settings.timeZone,
+                await applyAlerts(silenced ? [] : desired, silenced ? [:] : latest, now, timeZone,
                                   waiting && !silenced)
             } else if silenced {
                 await scheduler.silenceAll()
             } else {
-                await scheduler.apply(desired, latestFeedStarts: latest, now: now, timeZone: state.settings.timeZone,
+                await scheduler.apply(desired, latestFeedStarts: latest, now: now, timeZone: timeZone,
                                       keepExisting: waiting, passed: passed)
             }
             alerts = silenced ? [] : desired
@@ -149,6 +138,31 @@ final class Reconciler {
         } while runAgain
         isRunning = false
         onRunFinished?(planned)
+    }
+}
+
+extension Reconciler {
+    /// What this parent's phone should have set for `household`, and the alerts whose time has
+    /// passed: the ones a change moved into the past before they went off, which the scheduler sets
+    /// off at once if this phone still had them set for later (`catchUpAlerts`).
+    nonisolated static func alerts(for household: HouseholdData, member: MemberID?, preferences: MemberPreferences,
+                                   lastForegroundAt: Date?, now: Date) -> (desired: [DesiredAlert], passed: [DesiredAlert]) {
+        var state = household.householdState
+        if member == nil {
+            // This parent isn't known yet (no iCloud): alert as if on duty every night.
+            state.rota = nil
+            state.claims = []
+        }
+        let me = Me(id: member ?? "this-phone", preferences: preferences, lastForegroundAt: lastForegroundAt)
+        let roster = state.roster(for: me.id)
+        let events = household.allEvents
+        // The last feed moved earlier, or deleted, and not sent yet: the phone on duty hasn't heard,
+        // so this one alerts as if on duty until iCloud has it (`FeedCorrection`).
+        let corrections = household.feedCorrections(now: now)
+        return (reconcile(events: events, settings: state.settings, roster: roster, pendingChanges: state.pendingChanges,
+                          corrections: corrections, me: me, now: now),
+                passedAlerts(events: events, settings: state.settings, roster: roster, pendingChanges: state.pendingChanges,
+                             corrections: corrections, me: me, now: now))
     }
 }
 
