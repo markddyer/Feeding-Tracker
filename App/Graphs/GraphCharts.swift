@@ -100,8 +100,11 @@ struct FeedGraphChart: View {
         .chartYScale(domain: 0...top), yAxis: .visible, unit: "h", step: 2)
     }
 
+    /// Left and right side by side; for a week, the day's total minutes (both sides) over the pair
+    /// (Parent A, 14 Dec 2026), as the other graphs carry their numbers.
     private var sides: some View {
-        finish(Chart(days) { day in
+        let tallest = days.map { max($0.leftSeconds, $0.rightSeconds) }.max() ?? 0
+        return finish(Chart(days) { day in
             BarMark(x: .value("Day", day.date.description), y: .value("Minutes", Double(day.leftSeconds) / 60),
                     width: .ratio(0.85))
                 .foregroundStyle(by: .value("Side", "Left"))
@@ -114,9 +117,20 @@ struct FeedGraphChart: View {
                 .position(by: .value("Side", "Right"), axis: .horizontal, span: .ratio(isWeek ? 0.62 : 0.8))
                 .cornerRadius(3)
                 .opacity(shade(day))
+            // An unseen point at the top of the taller side, in the middle of the day, to hold the
+            // total over the pair rather than over one bar.
+            if showsValues, day.leftSeconds + day.rightSeconds > 0 {
+                PointMark(x: .value("Day", day.date.description),
+                          y: .value("Minutes", Double(max(day.leftSeconds, day.rightSeconds)) / 60))
+                    .symbolSize(1)
+                    .foregroundStyle(.clear)
+                    .annotation(position: .top, spacing: 2) { value("\(GraphText.breastMinutes(day))", true) }
+            }
         }
         .chartForegroundStyleScale(["Left": Theme.breastMark, "Right": Theme.breastSoft])
-        .chartLegend(.hidden), yAxis: .visible, unit: "m")
+        .chartLegend(.hidden)
+        .chartYScale(domain: scale(Int((Double(tallest) / 60).rounded(.up)))),
+               yAxis: showsValues ? .hidden : .visible, unit: "m")
     }
 
     private var pumped: some View {

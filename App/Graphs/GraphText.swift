@@ -52,7 +52,13 @@ enum GraphText {
     }
 
     static func sides(_ day: GraphDay) -> String {
-        "Left \(minutes(day.leftSeconds)), right \(minutes(day.rightSeconds))"
+        "Left \(minutes(day.leftSeconds)), right \(minutes(day.rightSeconds)), \(minutes(day.leftSeconds + day.rightSeconds)) in all"
+    }
+
+    /// The number over a day's two breast bars: both sides together, in whole minutes, as the
+    /// tile's label says ("Breast each day · minutes"; Parent A, 14 Dec 2026).
+    static func breastMinutes(_ day: GraphDay) -> Int {
+        Int((Double(day.leftSeconds + day.rightSeconds) / 60).rounded())
     }
 
     static func minutes(_ seconds: Int) -> String {

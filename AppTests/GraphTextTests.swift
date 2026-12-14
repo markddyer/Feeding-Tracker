@@ -48,7 +48,14 @@ struct GraphTextTests {
         var sides = day("2026-11-10")
         sides.leftSeconds = 3720
         sides.rightSeconds = 60
-        #expect(GraphText.sides(sides) == "Left 62 minutes, right 1 minute")
+        #expect(GraphText.sides(sides) == "Left 62 minutes, right 1 minute, 63 minutes in all")
+        // The number over the two bars: both sides, in whole minutes.
+        #expect(GraphText.breastMinutes(sides) == 63)
+        var short = day("2026-11-10")
+        short.leftSeconds = 50
+        short.rightSeconds = 40
+        #expect(GraphText.breastMinutes(short) == 2)
+        #expect(GraphText.breastMinutes(day("2026-11-10")) == 0)
         var pump = day("2026-11-10")
         pump.pumpedML = 90
         pump.pumpSessions = 1
@@ -65,7 +72,7 @@ struct GraphTextTests {
                      GraphText.pumped(full), "Graphs", "7 days", "4 weeks", "All", "Feeds each day",
                      "Bottles each day · ml", "Time between feeds", "Breast each day · minutes",
                      "Pumped each day · ml", "Formula", "Expressed", "Shortest to longest", "Middle", "Left",
-                     "Right", "No feeds logged yet."]
+                     "Right", "Total", "No feeds logged yet."]
         for word in words {
             let plain = word.lowercased().filter { $0.isLetter || $0 == " " || $0 == "'" }
             for forbidden in AlertText.forbiddenWords {

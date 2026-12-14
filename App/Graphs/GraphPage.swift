@@ -145,6 +145,7 @@ struct GraphPage: View {
             case .breast:
                 add(.side(.left), "Left \(time(TimeInterval(g.leftSeconds)))")
                 add(.side(.right), "Right \(time(TimeInterval(g.rightSeconds)))")
+                add(nil, "Total \(time(TimeInterval(g.leftSeconds + g.rightSeconds)))")
                 add(nil, GraphText.count(facts.details?.breastFeeds.count ?? 0, "feed", "feeds"))
             case .pumped:
                 add(.pump, "\(g.pumpedML) ml")

@@ -22,7 +22,7 @@ From `graph-taps-20261121/round1.html` in the gstack design folder (made-up data
 | Feeds each day | feeds, breast time, bottle ml, shortest to longest gap | the feed, with "To 01:03 · 25m" |
 | Bottles each day | ml, formula ml, expressed ml | each feed with a bottle |
 | Time between feeds | shortest, middle, longest | each gap, from one feed's start to the next ("Thu 22:21 · to 1:15 · 2h 54m"), "Longest" under the longest |
-| Breast each day | left, right, feeds | each feed with the breast |
+| Breast each day | left, right, total (both sides, 14 Dec 2026), feeds | each feed with the breast |
 | Pumped each day | ml, sessions | each session |
 | Daily rhythm | asleep, feeds, nappies | the day in time order: sleeps, feeds, nappies |
 | Asleep per day | asleep, night, day | each sleep from its real start, with "9m of it on Friday" when it runs over midnight |
