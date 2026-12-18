@@ -61,6 +61,9 @@ final class PumpingFlowTests: XCTestCase {
         finish.tap()
         XCTAssertTrue(app.pickerWheels.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(app.pickerWheels.count, 2, "both sides are asked")
+        // Both sides together under the wheels (Parent A, 18 Dec 2026).
+        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Total '")).firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 5), "the total shows under the wheels")
         app.buttons["Later"].tap()
         XCTAssertTrue(app.staticTexts["Pumping finished"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Finish pumping"].exists)
@@ -88,6 +91,22 @@ final class PumpingFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Earlier pump"].waitForExistence(timeout: 5) || app.staticTexts["Earlier pump"].exists)
         XCTAssertTrue(app.switches["Finished"].exists)
         XCTAssertEqual(app.switches["Finished"].value as? String, "1")
+    }
+
+    /// A pump starts during this parent's own feed (Parent A, 15 Dec 2026): Pumping sits beside
+    /// Left, Right and Bottle, and the feed keeps running under the pump's card.
+    func testAPumpStartsDuringMyOwnFeed() {
+        let app = launch(["-sampleFeedInProgress", "YES"])
+        XCTAssertTrue(app.staticTexts["Feeding now"].waitForExistence(timeout: 10))
+        openPumping(app)
+        let both = app.buttons["Both"]
+        XCTAssertTrue(both.waitForExistence(timeout: 5))
+        both.tap()
+
+        XCTAssertTrue(app.buttons["Finish pumping"].waitForExistence(timeout: 5), "the pump's card shows")
+        XCTAssertTrue(app.staticTexts["Feeding now"].exists, "the feed still runs")
+        XCTAssertTrue(app.buttons["Finish"].exists, "the feed can still be finished")
+        XCTAssertTrue(app.buttons["Pumping"].exists, "Pumping stays, to finish the pump from its menu")
     }
 
     /// The other parent's pump shows on this phone, and Pumping sits beside "Finish for Sam".

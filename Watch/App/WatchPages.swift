@@ -268,8 +268,6 @@ struct WatchIdlePage: View {
     let askMilk: () -> Void
     let pumping: () -> Void
 
-    private var myPump: Bool { state.pumps?.contains { $0.mine } == true }
-
     var body: some View {
         WatchPageFrame(label: "Last feed") { metrics in
             let palette = WatchPalette.of(state.look(at: now))
@@ -329,15 +327,31 @@ struct WatchIdlePage: View {
                 }
                 if state.understands(WatchCapability.pump) {
                     // The width of the row when it is alone (a phone without step 2).
-                    WatchTile(title: "Pumping", metrics: metrics, short: true, wide: justFinished == nil && earlier == nil, width: narrow) {
-                        // In the pump colour while this parent's pump runs (`20-live-pumping.md`).
-                        DropsShape().fill(myPump ? WatchPumpColour.of(state.look(at: now)) : palette.textMuted)
-                            .frame(width: 15, height: 15)
-                    } action: { pumping() }
-                    .accessibilityLabel(myPump ? "Pumping: your pump is running" : "Pumping")
+                    WatchPumpingTile(state: state, metrics: metrics, wide: justFinished == nil && earlier == nil,
+                                     width: narrow, action: pumping)
                 }
             }
         }
+    }
+}
+
+/// Pumping, a short tile: on page 1 under the bar, and beside Stop · discard during this parent's
+/// feed. Its drops are in the pump colour while this parent's pump runs (`20-live-pumping.md`).
+struct WatchPumpingTile: View {
+    let state: WatchState
+    let metrics: WatchMetrics
+    var wide = false
+    var width: CGFloat?
+    let action: () -> Void
+    @Environment(\.watchLook) private var look
+
+    var body: some View {
+        let myPump = state.pumps?.contains { $0.mine } == true
+        WatchTile(title: "Pumping", metrics: metrics, short: true, wide: wide, width: width) {
+            DropsShape().fill(myPump ? WatchPumpColour.of(look) : WatchPalette.of(look).textMuted)
+                .frame(width: 15, height: 15)
+        } action: { action() }
+        .accessibilityLabel(myPump ? "Pumping: your pump is running" : "Pumping")
     }
 }
 
@@ -349,6 +363,9 @@ struct WatchRunningPage: View {
     let waiting: Bool
     /// Bottle, beside Left and Right while the feed has none (step 2), when the phone understands it.
     var addBottle: (() -> Void)?
+    /// Pumping, beside Stop · discard, so a pump can start during this parent's feed (Parent A,
+    /// 15 Dec 2026), when the phone understands pumping.
+    var pumping: (() -> Void)?
     let send: (WatchCommand) -> Void
     @State private var discarding = false
     @Environment(\.watchLook) private var look
@@ -400,9 +417,16 @@ struct WatchRunningPage: View {
                 }
             }
             Spacer(minLength: 3)
-            // For a feed started by mistake (a stray double tap): asks first, as on the phone.
-            WatchBigButton(title: "Stop · discard", prominent: false, compact: true) { discarding = true }
-                .accessibilityLabel("Stop and discard this feed")
+            HStack(spacing: metrics.gap) {
+                // For a feed started by mistake (a stray double tap): asks first, as on the phone.
+                // As tall as the Pumping tile beside it.
+                WatchBigButton(title: "Stop · discard", prominent: false, compact: true,
+                               minHeight: pumping == nil ? nil : metrics.shortTileHeight) { discarding = true }
+                    .accessibilityLabel("Stop and discard this feed")
+                if let pumping {
+                    WatchPumpingTile(state: state, metrics: metrics, action: pumping)
+                }
+            }
         }
         .confirmationDialog("Remove this feed?", isPresented: $discarding, titleVisibility: .visible) {
             Button("Remove feed", role: .destructive) { send(.discard(feedID: feed.id)) }

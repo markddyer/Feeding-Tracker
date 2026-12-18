@@ -253,25 +253,39 @@ struct FeedControls: View {
                     addBottle(preparing.milk, madeUp: ml)
                     self.preparing = nil
                 }
-            } else if !bottleOnly || store.data.isBreastfeed(feed) {
-                // A bottle-only parent has no side buttons: the bottle was chosen at Start feed, and
-                // the hero shows it. A breastfeed shows them on any phone ("Breastfeed (Sam)", DD15).
+            } else {
+                let sides = !bottleOnly || store.data.isBreastfeed(feed)
                 HStack(spacing: 8) {
-                    ForEach(BreastSide.allCases, id: \.self) { side in
-                        SideButton(mark: .side(side), title: side == .left ? "Left" : "Right",
-                                   selected: current?.side == side,
-                                   hint: current == nil && suggested == side ? "suggested" : nil) {
-                            guard current?.side != side else { return }
-                            change(feed, message: "\(side == .left ? "Left" : "Right") side") {
-                                $0.switchSide(feed.id, to: side, by: me, now: Date())
+                    // A bottle-only parent has no side buttons: the bottle was chosen at Start feed,
+                    // and the hero shows it. A breastfeed shows them on any phone ("Breastfeed
+                    // (Sam)", DD15).
+                    if sides {
+                        ForEach(BreastSide.allCases, id: \.self) { side in
+                            SideButton(mark: .side(side), title: side == .left ? "Left" : "Right",
+                                       selected: current?.side == side,
+                                       hint: current == nil && suggested == side ? "suggested" : nil) {
+                                guard current?.side != side else { return }
+                                change(feed, message: "\(side == .left ? "Left" : "Right") side") {
+                                    $0.switchSide(feed.id, to: side, by: me, now: Date())
+                                }
                             }
                         }
+                        // Goes once a bottle is added, so a second tap can't add it twice. A second
+                        // bottle can be added after Finish.
+                        if bottles.isEmpty {
+                            SideButton(mark: .bottle, title: "Bottle", selected: false) { choosingBottle = true }
+                        }
                     }
-                    // Goes once a bottle is added, so a second tap can't add it twice. A second
-                    // bottle can be added after Finish.
-                    if bottles.isEmpty {
-                        SideButton(mark: .bottle, title: "Bottle", selected: false) { choosingBottle = true }
+                    // A pump can start during this parent's own feed, as during the other's (Parent
+                    // A, 15 Dec 2026): pumping one side while feeding on the other, or while a
+                    // bottle is given. Its card then sits at the top of Home.
+                    if !typeSize.isAccessibilitySize {
+                        PumpingMenu(me: me, babyID: babyID, sideButton: true, onUndo: onUndo)
                     }
+                }
+                // At the largest text sizes, a row of its own, rather than four squeezed buttons.
+                if typeSize.isAccessibilitySize {
+                    PumpingMenu(me: me, babyID: babyID, onUndo: onUndo)
                 }
             }
             HStack(spacing: 8) {
@@ -711,39 +725,52 @@ struct SideButton: View {
     let selected: Bool
     var hint: String?
     let action: () -> Void
-    @Environment(\.look) private var look
     @State private var taps = 0
 
     var body: some View {
-        let fill = selected ? (mark == .bottle ? Theme.bottle : Theme.breast) : Theme.surface
-        // Dark letters on the pink by day; the night text colour at night (DESIGN.md mockup).
-        let foreground = selected ? (look == .night ? Theme.text : Theme.onPrimary) : Theme.text
         Button {
             taps += 1
             action()
         } label: {
-            VStack(spacing: 2) {
-                FeedMarkView(mark, size: 22, relativeTo: .title3, colour: selected ? foreground : nil)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .feedText(.tileValue)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if let hint {
-                    Text(hint).feedText(.small).foregroundStyle(selected ? foreground : Theme.textMuted)
-                }
-            }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .foregroundStyle(foreground)
-            .background(fill, in: RoundedRectangle(cornerRadius: Radius.tile))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.tile))
+            SideButtonLabel(mark: mark, title: title, selected: selected, hint: hint)
         }
         .buttonStyle(PressStyle())
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
         .accessibilityLabel(hint.map { "\(title), \($0)" } ?? title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A side button's look: the mark over the word, on the surface (or filled when chosen). Also the
+/// Pumping menu's beside a running feed (`PumpingMenu`, `sideButton`).
+struct SideButtonLabel: View {
+    let mark: FeedMark
+    let title: String
+    var selected = false
+    var hint: String?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let fill = selected ? (mark == .bottle ? Theme.bottle : Theme.breast) : Theme.surface
+        // Dark letters on the pink by day; the night text colour at night (DESIGN.md mockup).
+        let foreground = selected ? (look == .night ? Theme.text : Theme.onPrimary) : Theme.text
+        VStack(spacing: 2) {
+            FeedMarkView(mark, size: 22, relativeTo: .title3, colour: selected ? foreground : nil)
+                .accessibilityHidden(true)
+            Text(title)
+                .feedText(.tileValue)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let hint {
+                Text(hint).feedText(.small).foregroundStyle(selected ? foreground : Theme.textMuted)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .foregroundStyle(foreground)
+        .background(fill, in: RoundedRectangle(cornerRadius: Radius.tile))
+        .contentShape(RoundedRectangle(cornerRadius: Radius.tile))
     }
 }
 

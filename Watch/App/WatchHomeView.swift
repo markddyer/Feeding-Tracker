@@ -61,9 +61,9 @@ struct WatchHomeView: View {
         _logged = State(initialValue: WatchSamples.logged())
         _pooAsk = State(initialValue: WatchSamples.pooAsk())
         _pumping = State(initialValue: WatchSamples.screen == "pump" || WatchSamples.screen == "pumpFinish"
-                                       || WatchSamples.screen == "pumpEarlier")
+                                       || WatchSamples.screen == "pumpFinishRight" || WatchSamples.screen == "pumpEarlier")
         _earlierPump = State(initialValue: WatchSamples.screen == "pumpEarlier")
-        _finishingPump = State(initialValue: WatchSamples.screen == "pumpFinish" ? "sample-pump" : nil)
+        _finishingPump = State(initialValue: ["pumpFinish", "pumpFinishRight"].contains(WatchSamples.screen) ? "sample-pump" : nil)
         _medicineList = State(initialValue: WatchSamples.screen == "medicines")
         _tonightOpen = State(initialValue: WatchSamples.screen == "tonight")
         _lastNightOpen = State(initialValue: WatchSamples.screen == "lastNightCard")
@@ -543,7 +543,8 @@ struct WatchHomeView: View {
     private func feedPage(_ state: WatchState, now: Date) -> some View {
         if let running = state.running, running.mine {
             WatchRunningPage(state: state, feed: running, waiting: link.waitingForPhone,
-                             addBottle: state.understands(WatchCapability.feedExtras) ? { bottleAsk = running.id } : nil) { command in
+                             addBottle: state.understands(WatchCapability.feedExtras) ? { bottleAsk = running.id } : nil,
+                             pumping: state.understands(WatchCapability.pump) ? { pumping = true } : nil) { command in
                 if case .finish = command {
                     finish(running)
                 } else {

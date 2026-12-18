@@ -51,6 +51,24 @@ pumping to work like a feed: Pumping asks Left, Right or Both, and the pump star
   amounts on the Digital Crown (Left then Right for Both; "Later" leaves an amount out), and a
   Logged card. A phone without `runningPump` keeps the old screen.
 
+## A pump during this parent's own feed (15 Dec 2026)
+
+Parent B could not start a pump while a feed of their own ran (pumping one side while feeding on
+the other, or while a bottle is given): Pumping showed with no feed running, or beside "Finish for
+Sam" during the other parent's feed, but not during this parent's. The data always allowed it
+(`startPump` and the watch's `startPump` tap never looked at feeds); only the button was missing.
+
+- **Phone** (`FeedControls.duringFeed`): `PumpingMenu` with `sideButton: true` is the fourth side
+  button, after Left, Right and Bottle (`SideButtonLabel`, the side buttons' look). On a bottle-only
+  phone's bottle feed, which has no side buttons, and at the accessibility text sizes, it is a row
+  of its own. The pump's card sits at the top of Home over the feed, and the menu's "Finish
+  pumping" finishes it, as before.
+- **Watch** (`WatchRunningPage`): a short Pumping tile (`WatchPumpingTile`, also page 1's) beside
+  Stop · discard, which is as tall as it; it opens Start pumping, or the running pump, and Back
+  returns to the feed. It fits on 42 mm and the Ultra 4 (checked in the simulators).
+- **Tests**: `PumpingFlowTests.testAPumpStartsDuringMyOwnFeed` starts Both during this parent's
+  feed and checks the card, "Feeding now" and the feed's Finish.
+
 ## Outside review (30 Nov 2026)
 
 Codex had reached its usage limit (until 2 Dec 2026 14:41), so a Claude reviewer stood in (about
@@ -98,3 +116,38 @@ Codex had reached its usage limit (until 2 Dec 2026 14:41), so a Claude reviewer
 - Feeding Dev: `-samplePumpRunning both` (or `left`, `right`, or `other` for the other parent's),
   `-openScreen pumpFinish`; the watch: `-sampleWatch pumping`, `-watchScreen pump` (Start, or the
   running pump), `pumpFinish`, `pumpEarlier`.
+
+## The total of both sides (18 Dec 2026)
+
+Parent A asked for the total of a pump on both sides, not only the left and right amounts (choice A:
+where the amounts are entered). History, Home's Today line, the card after Finish, the Pumped graph
+and the spreadsheet's "Pumped" column already showed it.
+
+- **Phone Finish** (`PumpFinishSheet`): "Total 110 ml" under the two wheels, changing as they turn;
+  Save's VoiceOver label ends "110 millilitres in all" (`PumpText.total`, `PumpText.spokenSave`).
+- **The form** (`EventEditor.pumpSection`): a "Total" row under Left and Right.
+- **Watch** (`WatchFinishPumpScreen`, `WatchAmountPicker.adding`): the right side's screen reads
+  "Right side", then "Total 110 ml" on its own line, each short enough for one line at the largest
+  text on 42 mm; it fits on
+  42 mm and the Ultra 4 (`-sampleWatch pumping -watchScreen pumpFinishRight`). A left side left for
+  later adds nothing. If the side changes on the iPhone while it is open, it starts again with the
+  new side, so no amount goes to the wrong side. A pump logged afterwards (Earlier, `WatchPumpScreen`)
+  shows the total the same way.
+- Only for Both: one side's wheel is its own total. A side left "Not set" adds nothing, as in History.
+- **Tests**: `HomeTextTests.aPumpOnBothSidesShowsItsTotal`, and `PumpingFlowTests` checks the line.
+- **Codex's review** (`gpt-6.2-sol`, high effort, 5 findings, all on the watch). Fixed: the real
+  watch app didn't build (the made-up screen named a Feeding Dev part); a side changed on the iPhone
+  could save the right amount as the left; a left side left for later hid the total; the line could
+  run past two lines at the largest text on 42 mm. Left as before: the pump's Finish screen has only
+  Save and Later, as it had when a pump ran with no feed.
+- **Second round** (Sol and Astra on the same diff, to compare them; Parent A then chose Sol for
+  every review). Fixed: a pump logged afterwards on the watch (Earlier) had no total. Left for later,
+  each rare: the iPhone's side change that reaches the watch only after its Save drops the right
+  amount (`finishPump` keeps only the current side's amounts); the iPhone's Finish sheet, opened
+  from a running feed, closes if that feed is finished on another device meanwhile (the pump runs on,
+  with Finish on its card); "Pumping" may be cut at the largest text sizes on a 42 mm watch (the
+  short tile's words shrink to 60 % only, as for the other short tiles); and a pump started on the
+  watch of the parent who doesn't breastfeed, with "Who breastfeeds?" set to the other parent,
+  belongs to that parent (`pumper`), so the first watch shows "This pump was finished on the iPhone"
+  while it runs.
+

@@ -122,14 +122,28 @@ struct WatchFinishPumpScreen: View {
     let side: PumpSide
     let start: (left: Int, right: Int)
     let done: (Int?, Int?) -> Void
-    @State private var left: Int?
-    @State private var askingRight = false
+    @State private var left: Int? = Self.sampleRight ? 50 : nil
+    @State private var askingRight = Self.sampleRight
+
+    /// `-watchScreen pumpFinishRight` (Feeding Dev only): the right side's screen, after 50 ml on
+    /// the left. The real app has no made-up screens (Codex's review, 18 Dec 2026, 1).
+    private static var sampleRight: Bool {
+        #if FEEDING_DEV
+        WatchSamples.screen == "pumpFinishRight"
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         let current = side == .right || askingRight ? "Right" : "Left"
-        WatchAmountPicker(title: side == .both ? "\(current): how much?" : "How much?",
+        // The right side's screen adds the left side's amount, as the phone's Finish does; a left
+        // side left for later adds nothing. Its line is short, so the total fits in two lines at
+        // the largest text on 42 mm (Codex's review, 18 Dec 2026, 3 and 5).
+        WatchAmountPicker(title: askingRight ? "Right side" : side == .both ? "\(current): how much?" : "How much?",
                           start: side == .right || askingRight ? start.right : start.left,
-                          noneTitle: "Later", noneSpoken: "Later, with no amount", showsBottle: false) { ml in
+                          noneTitle: "Later", noneSpoken: "Later, with no amount", showsBottle: false,
+                          adding: askingRight ? left ?? 0 : nil) { ml in
             switch side {
             case .left: done(ml, nil)
             case .right: done(nil, ml)
@@ -140,7 +154,13 @@ struct WatchFinishPumpScreen: View {
                 }
             }
         }
-        .id(askingRight)
+        .id("\(side)-\(askingRight)")
+        // The side changed on the iPhone while this was open: start again with the new side, so
+        // no amount goes to the wrong side (Codex's review, 18 Dec 2026, 2).
+        .onChange(of: side) {
+            left = nil
+            askingRight = false
+        }
     }
 }
 

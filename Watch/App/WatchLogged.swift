@@ -413,8 +413,10 @@ struct WatchPumpScreen: View {
     var body: some View {
         if let side {
             let current = side == .right || askingRight ? "Right" : "Left"
-            WatchAmountPicker(title: side == .both ? "\(current): how much?" : "How much?", start: start,
-                              noneTitle: "No amount") { ml in
+            // The right side's screen adds the left side's amount, as live pumping's Finish does
+            // (Codex's review, 18 Dec 2026).
+            WatchAmountPicker(title: askingRight ? "Right side" : side == .both ? "\(current): how much?" : "How much?",
+                              start: start, noneTitle: "No amount", adding: askingRight ? left ?? 0 : nil) { ml in
                 switch side {
                 case .left: done(.left, ml, nil)
                 case .right: done(.right, nil, ml)
@@ -463,6 +465,10 @@ struct WatchAmountPicker: View {
     var noneSpoken: String?
     /// The bottle on Save: off for a pump's amount (`20-live-pumping.md`).
     var showsBottle = true
+    /// An amount this one adds to, such as a pump's left side on its right side's screen: the
+    /// title is then two short lines, the second the two together ("Total 110 ml", Parent A, 18 Dec
+    /// 2026).
+    var adding: Int?
     let done: (Int?) -> Void
     @State private var crown: Double
     @State private var saved = 0
@@ -472,8 +478,9 @@ struct WatchAmountPicker: View {
     @Environment(\.watchLook) private var look
 
     init(title: String, start: Int, noneTitle: String = "Done", upTo: Int = 300, saveTitle: String = "Save",
-         noneSpoken: String? = nil, showsBottle: Bool = true, done: @escaping (Int?) -> Void) {
+         noneSpoken: String? = nil, showsBottle: Bool = true, adding: Int? = nil, done: @escaping (Int?) -> Void) {
         self.showsBottle = showsBottle
+        self.adding = adding
         self.title = title
         self.noneTitle = noneTitle
         self.noneSpoken = noneSpoken
@@ -492,7 +499,7 @@ struct WatchAmountPicker: View {
             // Clear of the clock: on 42 mm this line is level with it ("How much expressed milk?"
             // ran under it, 22 Nov 2026). A long one takes two lines; made smaller to fit instead,
             // the capitals and their spacing shrank it far more than needed.
-            Text(title).watchText(.label).foregroundStyle(palette.textMuted)
+            Text(adding.map { "\(title)\nTotal \($0 + ml) ml" } ?? title).watchText(.label).foregroundStyle(palette.textMuted)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.trailing, WatchPageMargins.current.clockRoom)
@@ -515,7 +522,7 @@ struct WatchAmountPicker: View {
                                   isHapticFeedbackEnabled: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
-            .accessibilityValue("\(ml) millilitres")
+            .accessibilityValue(adding.map { "\(ml) millilitres, \($0 + ml) in all" } ?? "\(ml) millilitres")
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: crown = min(Double(upTo), crown + 5)

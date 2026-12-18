@@ -24,6 +24,20 @@ struct HomeTextTests {
         #expect(HomeText.spokenElapsed(30) == "0 minutes")
     }
 
+    /// A pump on both sides shows its total under the two wheels, and Save says it (Parent A, 18
+    /// Dec 2026). One side's wheel is its own total; a side "Not set" adds nothing, as in History.
+    @Test func aPumpOnBothSidesShowsItsTotal() {
+        #expect(PumpText.total(side: .both, left: 50, right: 60) == "Total 110 ml")
+        #expect(PumpText.total(side: .both, left: 50, right: 0) == "Total 50 ml")
+        #expect(PumpText.total(side: .both, left: 0, right: 0) == nil)
+        #expect(PumpText.total(side: .left, left: 50, right: 0) == nil)
+        #expect(PumpText.total(side: .right, left: 0, right: 60) == nil)
+        #expect(PumpText.spokenSave(side: .both, left: 50, right: 60)
+                == "Save: left 50 millilitres, right 60 millilitres, 110 millilitres in all")
+        #expect(PumpText.spokenSave(side: .left, left: 50, right: 0) == "Save: left 50 millilitres")
+        #expect(PumpText.spokenSave(side: .both, left: 0, right: 0) == "Save: left not set, right not set")
+    }
+
     /// A pump with no amount yet (running, or finished with "Later") reads "Pumping", never
     /// "Pumped 0 ml" (`20-live-pumping.md`; review, 30 Nov 2026).
     @Test func aPumpWithNoAmountReadsPumping() {

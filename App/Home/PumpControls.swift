@@ -12,6 +12,9 @@ struct PumpingMenu: View {
     let babyID: String
     var stacked = false
     var fillsHeight = false
+    /// Drawn as a side button, beside Left, Right and Bottle while this parent's feed runs, so a
+    /// pump can start during a feed (Parent A, 15 Dec 2026).
+    var sideButton = false
     /// The Undo card after Finish, as from the card's Finish.
     var onUndo: ((UndoAction) -> Void)?
     @State private var earlier = false
@@ -39,7 +42,11 @@ struct PumpingMenu: View {
                 Button("Earlier pump…") { earlier = true }
             }
         } label: {
-            BigButtonLabel(title: "Pumping", prominent: false, mark: .pump, stacked: stacked, fillsHeight: fillsHeight)
+            if sideButton {
+                SideButtonLabel(mark: .pump, title: "Pumping")
+            } else {
+                BigButtonLabel(title: "Pumping", prominent: false, mark: .pump, stacked: stacked, fillsHeight: fillsHeight)
+            }
         }
         .buttonStyle(PressStyle())
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
@@ -220,6 +227,13 @@ struct PumpFinishSheet: View {
                     if side != .right { wheel("Left", $left) }
                     if side != .left { wheel("Right", $right) }
                 }
+                if let total = PumpText.total(side: side, left: left, right: right) {
+                    // Both sides together, as History will show it (Parent A, 18 Dec 2026).
+                    Text(total).feedText(.tileValue)
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.numericText(value: Double(left + right)))
+                        .animation(.default, value: left + right)
+                }
                 HStack(spacing: 8) {
                     BigButton(title: "Later", prominent: false) { finish(withAmounts: false) }
                         .frame(maxWidth: 150)
@@ -300,7 +314,16 @@ enum PumpText {
         var parts: [String] = []
         if side != .right { parts.append(left > 0 ? "left \(left) millilitres" : "left not set") }
         if side != .left { parts.append(right > 0 ? "right \(right) millilitres" : "right not set") }
+        if side == .both, left + right > 0 { parts.append("\(left + right) millilitres in all") }
         return "Save: " + parts.joined(separator: ", ")
+    }
+
+    /// Under the two wheels of a pump on both sides: "Total 110 ml", what History shows once
+    /// saved. None for one side, whose wheel is its total, or with no amount set (Parent A, 18 Dec
+    /// 2026). A side left at "Not set" adds nothing, as in History.
+    static func total(side: PumpSide, left: Int, right: Int) -> String? {
+        guard side == .both, left + right > 0 else { return nil }
+        return "Total \(left + right) ml"
     }
 
     /// The Undo card after Finish: "Pumped 110 ml", or "Pumping finished".

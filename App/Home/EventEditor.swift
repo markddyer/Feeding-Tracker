@@ -421,6 +421,11 @@ struct EventEditor: View {
             .pickerStyle(.segmented)
             if side != .right { mlStepper("Left", \.leftML) }
             if side != .left { mlStepper("Right", \.rightML) }
+            if side == .both {
+                // Both sides together, as History shows it (Parent A, 18 Dec 2026).
+                let total = draft.payload?.pump?.totalML ?? 0
+                shapeRow(.pump, "Total", total > 0 ? "\(total) ml" : nil, unset: "not set")
+            }
         } header: {
             header("Pumping")
         }

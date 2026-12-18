@@ -155,7 +155,7 @@ final class WheelTapFlowTests: XCTestCase {
         byX[1].adjust(toPickerWheelValue: "80 ml")
         sleep(1)
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save'")).firstMatch
-        XCTAssertEqual(save.label, "Save: left 60 millilitres, right 80 millilitres", "each wheel kept its own amount")
+        XCTAssertEqual(save.label, "Save: left 60 millilitres, right 80 millilitres, 140 millilitres in all", "each wheel kept its own amount")
         keep(app, "the pump wheels above Save")
         tapNear(save, top: true)
         XCTAssertTrue(app.staticTexts["Pumped 140 ml"].waitForExistence(timeout: 5), "the tap pressed Save, with both amounts")
