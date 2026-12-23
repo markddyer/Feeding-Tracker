@@ -134,6 +134,23 @@ final class AccessibilityAuditTests: XCTestCase {
         report()
     }
 
+    /// Time off (`26-time-off.md`): the tab with an ask to answer, its calendar, the form, and the
+    /// other two cards, by day, at night and at the largest text.
+    func testTimeOff() {
+        let tab = ["-startTab", "timeOff"]
+        for look in ["automatic", "alwaysNight"] {
+            audit(launch(tab + ["-sampleTimeOff", "ask"], look: look), "time off \(look)")
+            audit(launch(tab + ["-sampleTimeOff", "ask", "-timeOffAtBottom", "YES", "-timeOffDay", "2"], look: look), "time off calendar \(look)")
+            audit(launch(tab + ["-sampleTimeOff", "YES", "-timeOffForm", "sample-10"], look: look), "time off form \(look)")
+        }
+        audit(launch(tab + ["-sampleTimeOff", "declined"]), "time off not then")
+        audit(launch(tab + ["-sampleTimeOff", "passed"]), "time off did it happen")
+        audit(launch(tab + ["-sampleTimeOff", "ask"], largeText: true), "time off large text")
+        audit(launch(tab + ["-sampleTimeOff", "ask", "-timeOffAtBottom", "YES"], largeText: true), "time off calendar large text")
+        audit(launch(tab + ["-sampleTimeOff", "YES", "-timeOffForm", "new"], largeText: true), "time off form large text")
+        report()
+    }
+
     /// The Journal, with made-up firsts: the line, a first's page, the editor (empty, and with a
     /// photo in its square), the Firsts list and History with firsts in it.
     func testJournal() {

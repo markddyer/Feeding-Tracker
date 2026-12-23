@@ -13,10 +13,13 @@ struct WhoDidItPicker: View {
     /// True for "Got up": a worked-out answer is marked as a guess (7A).
     var marksWorkedOut = false
     let onPick: (MemberID) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        // One above the other at the largest text sizes, so a name is never split.
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            layout {
                 ForEach([sides.left, sides.right].compactMap { $0 }, id: \.self) { member in
                     button(member)
                 }

@@ -46,6 +46,7 @@ final class AppModel {
     let media: MediaSync
     let reconciler: Reconciler
     let nightAskNotifier: NightAskNotifier
+    let timeOffNotifier: TimeOffNotifier
     let newFirstNotifier: NewFirstNotifier
     /// Videos made smaller after Save (step 2, D16).
     private(set) var videos: VideoQueue!
@@ -68,6 +69,7 @@ final class AppModel {
         sync.onEngineFetch = { [weak media] started in media?.engineFetch(started: started) }
         sync.onSent = { [weak media] in media?.kick() }
         nightAskNotifier = NightAskNotifier(defaults: defaults)
+        timeOffNotifier = TimeOffNotifier(defaults: defaults)
         newFirstNotifier = NewFirstNotifier(defaults: defaults)
         // After any change, from this phone or the other: if both parents tapped Start feed at
         // once, this phone's copy (hidden on the screens) finishes when the first feed does. An
@@ -77,7 +79,7 @@ final class AppModel {
             self?.finishStrandedDuplicates()
             self?.endInterruptedSleeps()
             reconcile?()
-            Task { await self?.tellNightAskNews() }
+            Task { await self?.tellAskNews() }
             if let self { watch.update(self) }
         }
         // The widgets and Siri's medicine list read the file, so they hear of a change once the
@@ -126,10 +128,11 @@ final class AppModel {
         }
     }
 
-    /// Notifications about asks to take a night. Also awaited after a push, so it runs before
-    /// the app goes back to sleep.
-    func tellNightAskNews() async {
+    /// Notifications about asks to take a night, and about time off. Also awaited after a push, so
+    /// it runs before the app goes back to sleep.
+    func tellAskNews() async {
         await nightAskNotifier.update(data: store.data, me: me, names: memberNames)
+        await timeOffNotifier.update(data: store.data, me: me, names: memberNames)
     }
 
     /// Ends this parent's hidden copies of a feed that has finished. Only this parent's own

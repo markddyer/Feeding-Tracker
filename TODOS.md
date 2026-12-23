@@ -27,3 +27,12 @@ Work put off on purpose, with why. Each item names where it was decided.
 - **Checked 3 Dec 2026: the bottle-amount wheels are safe, no change made** (`AmountWheel` in `App/Design/Components.swift`, `LeftWheel` in `App/Home/FeedControls.swift`, the "Left" picker in `App/Home/EventEditor.swift`, each `.frame(height: 130).clipped()`).
   - **Why it was asked:** on 2 Dec 2026 Change time's time wheel, cut the same way, took touches over its full height, and a tap on "10 min earlier" turned its hidden hours (build 20 shows that wheel whole).
   - **What the check found:** `WheelTapFlowTests` taps each button beside a bottle or pump wheel at the edge nearest the wheel (Start and Cancel under the made-up wheel, the "Made up" row and Save around "How much left?", the form's bottle row and "Add how much was made up", the pump's Save under two wheels side by side). Every tap pressed its button and every wheel kept its amount, twice over. The amount wheels are plain pickers, which take touches only where they show; the time wheel was a date picker, which doesn't. The tests stay, so a later change that breaks this is caught.
+
+## Time off (left out of the first version, 23 Dec 2026)
+
+See `docs/planning/26-time-off.md`. Put off to see first how the parents use it.
+
+- **Several days at once** (a weekend away). Today each day is its own entry. Effort S.
+- **Repeating time off** ("climbing every Thursday"). Needs a rule for asking once or each week. Effort M.
+- **The iPhone's own Calendar**: show agreed time off there, or see its events while booking. Needs calendar permission. Effort M.
+- **The watch and Siri**: answer an ask from the wrist. Effort M.

@@ -18,9 +18,45 @@ import UIKit
 /// `-sampleWindow open` (or `closed`, `alertsOff`) moves the window bar's times.
 /// `-sampleInsightYes` (`me`, `other`, `both`, `otherOff`, `meOff`) gives AI insights' yeses, and
 /// `-sampleWrong 2` that many "this was wrong" reports.
+/// `-sampleTimeOff YES` (or `ask`, `declined`, `passed`, `none`) adds a month of time off
+/// (`addTimeOff`).
 /// Every sample day has sleeps, nappies and Vitamin D; the baby is asleep (1h 20m) unless
 /// `-sampleSleep awake`, and the last nappy (40m ago) is a poo with no details yet.
 enum SampleData {
+    /// Time off round today: some that happened, some booked, one of this parent's waiting. `ask`
+    /// adds Sam's ask in four days; `declined` a "Not then" to this parent; `passed` one of Sam's
+    /// that nobody answered in time.
+    private static func addTimeOff(_ kind: String, to data: inout HouseholdData, me: MemberID, other: MemberID, now: Date) {
+        let zone = data.householdSettings.timeZone
+        let today = PlainDate(now, in: zone)
+        func add(_ id: String, _ member: MemberID, _ days: Int, _ part: TimeOffPart, _ hours: (Int, Int)? = nil, _ what: String? = nil,
+                 by setter: MemberID? = nil, yes: Bool? = nil) {
+            let day = today.adding(days: days)
+            let span = part.span(on: day, in: zone) ?? (day.moment(at: TimeOfDay(hour: hours!.0)!, in: zone),
+                                                        day.moment(at: TimeOfDay(hour: hours!.1)!, in: zone))
+            let set = min(now.addingTimeInterval(-3600), span.0.addingTimeInterval(-86_400))
+            let draft = TimeOffDraft(member: member, part: part, start: span.0, end: span.1, what: what)
+            guard let off = data.addTimeOff(draft, id: id, by: setter ?? member, now: set) else { return }
+            if let yes { data.answerTimeOff(off, yes: yes, by: member == me ? other : me, now: set.addingTimeInterval(60)) }
+        }
+        add("sample-1", me, -20, .hours, (19, 22), "Climbing", yes: true)
+        add("sample-2", other, -17, .morning, yes: true)
+        add("sample-3", me, -13, .hours, (19, 22), "Climbing", yes: true)
+        add("sample-4", other, -10, .fullDay, nil, "Golf", yes: true)
+        add("sample-5", me, -6, .afternoon, nil, "Lunch out", yes: true)
+        add("sample-6", other, -3, .hours, (18, 20), "Pub", yes: true)
+        add("sample-7", me, -2, .morning, nil, "Lie-in", yes: true)
+        add("sample-8", other, 2, .morning, nil, "Bike ride", yes: true)
+        add("sample-9", me, 2, .afternoon, nil, nil, by: other)
+        add("sample-10", me, 6, .hours, (19, 22), "Climbing")
+        switch kind {
+        case "ask": add("sample-ask", other, 4, .fullDay, nil, "Spa day")
+        case "declined": add("sample-declined", me, 3, .fullDay, nil, nil, yes: false)
+        case "passed": add("sample-passed", other, -1, .afternoon)
+        default: break
+        }
+    }
+
     @MainActor
     static func loadIfAsked(into store: HouseholdStore) {
         let defaults = UserDefaults.standard
@@ -48,6 +84,10 @@ enum SampleData {
             if !["noRota", "takenByOther"].contains(defaults.string(forKey: "sampleNightAsk")) {
                 data.putSetting(Rota(startDate: data.householdSettings.tonight(at: now), firstOnDuty: other, secondOnDuty: me),
                                 key: SettingKey.rota, now: now)
+            }
+
+            if let timeOff = defaults.string(forKey: "sampleTimeOff"), timeOff != "none" {
+                addTimeOff(timeOff, to: &data, me: me, other: other, now: now)
             }
 
             func feed(hoursAgo: Double, by member: MemberID, _ details: FeedDetails, minutes: Double = 25) {

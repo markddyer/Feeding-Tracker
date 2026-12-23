@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         await AppModel.shared.reconciler.run()
         await AppModel.shared.waitForNewFirsts(upTo: .seconds(5))
         // An ask from the other phone: tell this parent before the app goes back to sleep.
-        await AppModel.shared.tellNightAskNews()
+        await AppModel.shared.tellAskNews()
         return result
     }
 }

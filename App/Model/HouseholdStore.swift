@@ -29,6 +29,8 @@ final class HouseholdStore {
     @ObservationIgnored private var canSave = true
     /// What the screens show for each baby, worked out once for each change (`visible`).
     @ObservationIgnored private var shown: [String: [EventSnapshot]] = [:]
+    /// The time off entries, worked out once for each change (`timeOffEntries`).
+    @ObservationIgnored private var shownTimeOff: [TimeOffEntry]?
     /// The number of the last save asked for, and of the last one the widgets were told of
     /// (`publish`).
     @ObservationIgnored private var revision = 0
@@ -102,6 +104,21 @@ final class HouseholdStore {
         return list
     }
 
+    /// The time off that stands (`docs/planning/26-time-off.md`), kept until the next change in the
+    /// same way: the tab and its badge both read it.
+    var timeOffEntries: [TimeOffEntry] {
+        let data = data
+        if let shownTimeOff { return shownTimeOff }
+        let entries = data.timeOffEntries
+        shownTimeOff = entries
+        return entries
+    }
+
+    private func forgetShown() {
+        shown = [:]
+        shownTimeOff = nil
+    }
+
     /// A change made on this phone. It is saved and handed to sync. A change that changes nothing
     /// is ignored, so nothing can loop.
     @discardableResult
@@ -109,7 +126,7 @@ final class HouseholdStore {
         let before = data
         let result = body(&data)
         guard data != before else { return result }
-        shown = [:]
+        forgetShown()
         save(before: before)
         onLocalChange?()
         onDataChange?()
@@ -129,7 +146,7 @@ final class HouseholdStore {
         let before = data
         let result = body(&data)
         guard data != before else { return (result, true) }
-        shown = [:]
+        forgetShown()
         guard canSave, let writer else {
             data = before
             return (result, false)
@@ -154,7 +171,7 @@ final class HouseholdStore {
         let before = data
         body(&data)
         guard data != before else { return }
-        shown = [:]
+        forgetShown()
         save(before: before)
         onDataChange?()
     }

@@ -19,7 +19,8 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
         let identifier = notification.request.identifier
         // Feed alerts and asks answer at once, as before; only a new first's notice looks at the hour.
         // An alert stops a reply being read aloud, so it is heard (AI insights step 4, Y4).
-        guard NotificationTaps.firstID(identifier) != nil else {
+        // Time off is as quiet: it can wait, so it never stops the voice.
+        guard NotificationTaps.firstID(identifier) != nil || TimeOffNews.entryID(identifier) != nil else {
             await MainActor.run { ReadAloud.shared.alertCame() }
             return [.banner, .list, .sound]
         }
@@ -31,10 +32,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
         return Self.presentation(for: identifier, isNight: isNight)
     }
 
-    /// With the app open: a new first's notice in the list only at night, a banner with no sound
-    /// by day (design review D19, outside voice OV6); every other notification as before.
+    /// With the app open: a new first's notice, or one about time off, in the list only at night, a
+    /// banner with no sound by day (design review D19, outside voice OV6); every other
+    /// notification as before.
     nonisolated static func presentation(for identifier: String, isNight: Bool) -> UNNotificationPresentationOptions {
-        guard NotificationTaps.firstID(identifier) != nil else { return [.banner, .list, .sound] }
+        guard NotificationTaps.firstID(identifier) != nil || TimeOffNews.entryID(identifier) != nil else { return [.banner, .list, .sound] }
         return isNight ? [.list] : [.banner, .list]
     }
 
@@ -46,6 +48,8 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
         let identifier = response.notification.request.identifier
         if let first = NotificationTaps.firstID(identifier) {
             await MainActor.run { NotificationTaps.shared.showFirst(first) }
+        } else if let entry = TimeOffNews.entryID(identifier) {
+            await MainActor.run { NotificationTaps.shared.showTimeOff(entry) }
         } else if identifier == JournalExporter.noticeID {
             await MainActor.run { NotificationTaps.shared.showExport() }
         } else if identifier == JournalExporter.bookNoticeID {
@@ -180,6 +184,22 @@ final class NotificationTaps {
     func takeAskOpen() -> Bool {
         defer { askOpenPending = false }
         return askOpenPending
+    }
+
+    /// Goes up by one for each tap on a notice about time off; the tab opens at the entry's day.
+    private(set) var timeOffRequests = 0
+    @ObservationIgnored private(set) var pendingTimeOff: String?
+
+    func showTimeOff(_ id: String) {
+        tappedSinceLeaving = true
+        pendingTimeOff = id
+        timeOffRequests += 1
+    }
+
+    /// The entry waiting to be shown, once.
+    func takePendingTimeOff() -> String? {
+        defer { pendingTimeOff = nil }
+        return pendingTimeOff
     }
 
     func showFirst(_ id: String) {

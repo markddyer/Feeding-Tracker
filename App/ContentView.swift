@@ -2,8 +2,8 @@ import FeedingCore
 import FeedingInsights
 import SwiftUI
 
-/// The app's root: once there is a household, four tabs (Home, History and Graphs, the user's
-/// choice of 16 Nov 2026, and the Journal, design review D27), with Settings in Home's top bar. Both are system bars, so the iPhone
+/// The app's root: once there is a household, five tabs (Home, History and Graphs, the user's
+/// choice of 16 Nov 2026, the Journal, design review D27, and Time off, `26-time-off.md`), with Settings in Home's top bar. Both are system bars, so the iPhone
 /// Duo moves them into its side bar by itself.
 struct ContentView: View {
     private let model = AppModel.shared
@@ -24,10 +24,12 @@ struct ContentView: View {
     @State private var journalPath = NavigationPath()
     /// A first a tapped notice asked for, handed to the Journal to open (`JournalView.openTarget`).
     @State private var journalTarget: String?
+    /// When an unanswered ask last ran out, so its badge goes.
+    @State private var badgeAt = Date.distantPast
     @State private var tab: MainTab = Self.firstTab
     @Environment(\.scenePhase) private var scenePhase
 
-    private enum MainTab: String, Hashable { case home, history, graphs, journal }
+    private enum MainTab: String, Hashable { case home, history, graphs, journal, timeOff }
     /// The last tab, kept by iOS if it closes the app in the background, so a day return finds it
     /// (Codex review of D40); not after the parent quits the app.
     @SceneStorage("mainTab") private var savedTab: String?
@@ -39,13 +41,15 @@ struct ContentView: View {
         #endif
     }
 
-    /// Home, or in Feeding Dev the tab named by `-startTab history`, `graphs` or `journal` (for screenshots).
+    /// Home, or in Feeding Dev the tab named by `-startTab history`, `graphs`, `journal` or
+    /// `timeOff` (for screenshots).
     private static var firstTab: MainTab {
         #if FEEDING_DEV
         switch UserDefaults.standard.string(forKey: "startTab") {
         case "history": return .history
         case "graphs": return .graphs
         case "journal": return .journal
+        case "timeOff": return .timeOff
         default: return .home
         }
         #else
@@ -130,7 +134,10 @@ struct ContentView: View {
             openTappedFirst()
             // The export's notice that started the app: the Journal opens its Export screen.
             if journalReady, NotificationTaps.shared.pendingExport || NotificationTaps.shared.pendingBook { tab = .journal }
+            if journalReady, NotificationTaps.shared.pendingTimeOff != nil { tab = .timeOff }
         }
+        // A tapped notice about time off opens its tab, at the entry's day (`TimeOffView`).
+        .onChange(of: NotificationTaps.shared.timeOffRequests) { if journalReady { tab = .timeOff } }
         // The export's notice: the Journal tab, which opens the Export screen as it was left.
         .onChange(of: NotificationTaps.shared.exportRequests) { if journalReady { tab = .journal } }
         .onChange(of: feedingStyle, initial: true) {
@@ -154,6 +161,8 @@ struct ContentView: View {
         if SetupView.isComplete(disclaimerSeen: disclaimerSeen, inviteOffered: inviteOffered,
                                 permissionsAsked: permissionsAsked, feedingStyle: feedingStyle),
            let me = model.me, let baby = model.baby {
+            // The asks about time off this parent has to answer: the tab's badge.
+            let asks = HouseholdData.timeOffToAnswer(model.store.timeOffEntries, me: me, now: max(Date(), badgeAt))
             TabView(selection: $tab) {
                 Tab("Home", systemImage: "house", value: MainTab.home) {
                     home(me: me, babyID: baby.name)
@@ -174,6 +183,17 @@ struct ContentView: View {
                     }
                     .tint(Theme.text)
                 }
+                Tab(TimeOffText.title, systemImage: "calendar", value: MainTab.timeOff) {
+                    NavigationStack { TimeOffView(me: me) }
+                        .tint(Theme.text)
+                }
+                .badge(asks.count)
+            }
+            // An ask nobody answered leaves the badge when its time is over.
+            .task(id: asks.map(\.timeOff.end).min()) {
+                guard let end = asks.map(\.timeOff.end).min() else { return }
+                try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow) + 1))
+                if !Task.isCancelled { badgeAt = Date() }
             }
             // The chosen tab in the text colour, as the top bar's buttons: coral on cream is hard
             // to read. Each tab sets coral again for its own controls.
@@ -199,7 +219,7 @@ struct ContentView: View {
         switch tab {
         case .home: Task { await InsightEngine.shared.look(.morning) }
         case .graphs: Task { await InsightEngine.shared.look(.week) }
-        case .history, .journal: break
+        case .history, .journal, .timeOff: break
         }
     }
 
@@ -435,7 +455,9 @@ struct DevScreen: View {
         case "duo":
             DuoPreview(me: me, babyID: babyID)
         case "journalDuo":
-            JournalDuoPreview(me: me, babyID: babyID)
+            OpenDuoPreview { JournalView(me: me, babyID: babyID) }
+        case "timeOffDuo":
+            OpenDuoPreview { TimeOffView(me: me) }
         case "pumping":
             EventEditor(mode: .newPump, me: me, babyID: babyID)
         case "addFirst":
@@ -515,22 +537,21 @@ struct DuoPreview: View {
     }
 }
 
-/// Feeding Dev only: the Journal as the unfolded Duo shows it (design review D34), the line on the
-/// left and the newest first's page on the right, at the measured open size, shrunk to fit, as
-/// `DuoPreview` does for Home. `JournalView` splits by itself at this width.
-struct JournalDuoPreview: View {
-    let me: MemberID
-    let babyID: String
+/// Feeding Dev only: a tab as the unfolded Duo shows it (the Journal, design review D34; Time off),
+/// at the measured open size, shrunk to fit, as `DuoPreview` does for Home. Each splits into its two
+/// columns by itself at this width.
+struct OpenDuoPreview<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
         let size = CGSize(width: 867, height: 587)
         GeometryReader { proxy in
             let scale = proxy.size.width / size.width
-            NavigationStack { JournalView(me: me, babyID: babyID) }
+            NavigationStack { content }
                 .environment(\.horizontalSizeClass, .regular)
                 .frame(width: size.width, height: size.height)
-            .scaleEffect(scale, anchor: .topLeading)
-            .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
         }
         .background(Theme.surface.ignoresSafeArea())
     }
