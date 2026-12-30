@@ -26,7 +26,7 @@ struct WatchHomeView: View {
     @State private var finishingPump: String?
     /// The pump this screen showed, so one finished or removed on the phone closes it rather than
     /// turning into Start (where a side tap would start a new pump; review, 30 Nov 2026).
-    @State private var knownPump: String?
+    @State private var knownPump: WatchPump?
     /// The start tap of each pump started here: its later taps wait for it (`after`).
     @State private var pumpStartTaps: [String: String] = [:]
     /// The medicine list, from page 3 when there are two or more.
@@ -180,36 +180,41 @@ struct WatchHomeView: View {
     /// Finish's amounts.
     @ViewBuilder
     private func livePumping(_ state: WatchState, now: Date) -> some View {
-        if let pump = state.pumps?.last(where: { $0.mine }) {
+        let running = state.pumps?.last(where: { $0.mine })
+        // Finish stays open when the pump ends elsewhere meanwhile ("Later" on the iPhone, say): the
+        // phone adds the amounts it lacks (30 Dec 2026).
+        if let pump = [running, knownPump].compactMap({ $0 }).first(where: { $0.id == finishingPump }) {
             let after = pumpStartTaps[pump.id]
-            if finishingPump == pump.id {
-                WatchFinishPumpScreen(side: pump.side, start: (state.lastPumpLeftML ?? 60, state.lastPumpRightML ?? 60)) { left, right in
-                    let at = Date()
-                    let request = link.send(.finishPump(id: pump.id, leftML: left, rightML: right), after: after, now: at)
-                    finishingPump = nil
-                    knownPump = nil
-                    pumping = false
-                    // Undo and Earlier would remove or move the whole pump: the phone's History edits it.
-                    logged = LoggedCard(id: request, entryID: pump.id, title: "Pumping logged", at: at, start: pump.startedAt,
-                                        mark: .pump, canUndo: false, canEarlier: false)
-                }
-                .environment(\.watchLook, state.look(at: now))
-            } else {
-                WatchRunningPumpPage(state: state, pump: pump) { side in
-                    link.send(.pumpSide(id: pump.id, side: side), after: after)
-                } finish: {
-                    finishingPump = pump.id
-                } discard: {
-                    link.send(.discardPump(id: pump.id), after: after)
-                    knownPump = nil
-                    pumping = false
-                } close: {
-                    knownPump = nil
-                    pumping = false
-                }
-                .environment(\.watchLook, state.look(at: now))
-                .onAppear { knownPump = pump.id }
+            WatchFinishPumpScreen(side: pump.side, start: (state.lastPumpLeftML ?? 60, state.lastPumpRightML ?? 60)) { left, right in
+                let at = Date()
+                let request = link.send(.finishPump(id: pump.id, leftML: left, rightML: right), after: after, now: at)
+                finishingPump = nil
+                knownPump = nil
+                pumping = false
+                // Undo and Earlier would remove or move the whole pump: the phone's History edits it.
+                logged = LoggedCard(id: request, entryID: pump.id, title: "Pumping logged", at: at, start: pump.startedAt,
+                                    mark: .pump, canUndo: false, canEarlier: false)
             }
+            .environment(\.watchLook, state.look(at: now))
+            // A side changed on the iPhone meanwhile: the copy kept for when it ends has it too.
+            .onChange(of: running) { if let running, running.id == finishingPump { knownPump = running } }
+        } else if let pump = running {
+            let after = pumpStartTaps[pump.id]
+            WatchRunningPumpPage(state: state, pump: pump) { side in
+                link.send(.pumpSide(id: pump.id, side: side), after: after)
+            } finish: {
+                finishingPump = pump.id
+            } discard: {
+                link.send(.discardPump(id: pump.id), after: after)
+                knownPump = nil
+                pumping = false
+            } close: {
+                knownPump = nil
+                pumping = false
+            }
+            .environment(\.watchLook, state.look(at: now))
+            .onAppear { knownPump = pump }
+            .onChange(of: pump) { knownPump = pump }
         } else if knownPump != nil {
             // Finished or removed on the iPhone meanwhile.
             WatchPumpGoneScreen {
@@ -222,7 +227,7 @@ struct WatchHomeView: View {
             WatchStartPumpScreen { side in
                 let id = UUID().uuidString
                 pumpStartTaps[id] = link.send(.startPump(id: id, side: side))
-                knownPump = id
+                knownPump = WatchPump(id: id, startedAt: Date(), side: side, mine: true, byName: "", byColour: "")
             } earlier: {
                 earlierPump = true
             } cancel: {

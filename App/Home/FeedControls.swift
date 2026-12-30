@@ -64,6 +64,8 @@ struct FeedControls: View {
     /// The running feed that Stop asks about removing.
     @State private var stopping: String?
     @State private var editor: EventEditor.Mode?
+    /// The pump whose Finish is open, from the Pumping menu.
+    @State private var finishingPump: PumpFinish?
     /// The feed whose "add the details?" offer was answered, so it doesn't come back.
     @AppStorage("home.detailsOfferAnswered") private var detailsOfferAnswered = ""
     @AppStorage(FeedingStyle.storageKey) private var feedingStyle = ""
@@ -146,6 +148,9 @@ struct FeedControls: View {
         .sheet(item: $editor) { mode in
             EventEditor(mode: mode, me: me, babyID: babyID)
         }
+        .sheet(item: $finishingPump) { finish in
+            PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: onUndo)
+        }
     }
 
     // MARK: No feed running
@@ -159,7 +164,8 @@ struct FeedControls: View {
             startMenu
             // Asks Left, Right or Both and starts the pump then (`20-live-pumping.md`, PU3).
             PumpingMenu(me: me, babyID: babyID, stacked: !typeSize.isAccessibilitySize,
-                        fillsHeight: !typeSize.isAccessibilitySize, onUndo: onUndo)
+                        fillsHeight: !typeSize.isAccessibilitySize, finishPump: { finishingPump = PumpFinish(id: $0) },
+                        openEarlier: { editor = .newPump })
         }
     }
 
@@ -280,12 +286,14 @@ struct FeedControls: View {
                     // A, 15 Dec 2026): pumping one side while feeding on the other, or while a
                     // bottle is given. Its card then sits at the top of Home.
                     if !typeSize.isAccessibilitySize {
-                        PumpingMenu(me: me, babyID: babyID, sideButton: true, onUndo: onUndo)
+                        PumpingMenu(me: me, babyID: babyID, sideButton: true,
+                                    finishPump: { finishingPump = PumpFinish(id: $0) }, openEarlier: { editor = .newPump })
                     }
                 }
                 // At the largest text sizes, a row of its own, rather than four squeezed buttons.
                 if typeSize.isAccessibilitySize {
-                    PumpingMenu(me: me, babyID: babyID, onUndo: onUndo)
+                    PumpingMenu(me: me, babyID: babyID, finishPump: { finishingPump = PumpFinish(id: $0) },
+                                openEarlier: { editor = .newPump })
                 }
             }
             HStack(spacing: 8) {
@@ -316,7 +324,8 @@ struct FeedControls: View {
             .accessibilityHint("\(name.capitalizedFirst) adds the sides and bottles. Their phone offers to add them after.")
             // A parent can start pumping while the other gives a feed (`20-live-pumping.md`, PU3).
             PumpingMenu(me: me, babyID: babyID, stacked: !typeSize.isAccessibilitySize,
-                        fillsHeight: !typeSize.isAccessibilitySize, onUndo: onUndo)
+                        fillsHeight: !typeSize.isAccessibilitySize, finishPump: { finishingPump = PumpFinish(id: $0) },
+                        openEarlier: { editor = .newPump })
         }
     }
 

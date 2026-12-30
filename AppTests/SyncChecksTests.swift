@@ -40,6 +40,31 @@ struct SyncChecksTests {
         #expect(HouseholdSync.fetchOrder(household: nil, onlyHousehold: true) == [.private, .shared])
     }
 
+    /// A fetch hands over what it read before this phone's own save (30 Dec 2026): that older copy is
+    /// left out. In doubt it is taken, as a newer one left out would never come again.
+    @Test func anOlderCopyNeverReplacesANewerOne() {
+        let made = now.addingTimeInterval(-3600)
+        func copy(_ savedAt: Date?, made: Date?, zone: String = "Household", owner: String = "owner") -> RecordMapping.SavedCopy {
+            RecordMapping.SavedCopy(recordID: CKRecord.ID(recordName: "feedWindow",
+                                                          zoneID: CKRecordZone.ID(zoneName: zone, ownerName: owner)),
+                                    createdAt: made, savedAt: savedAt)
+        }
+        let kept = copy(now, made: made)
+        #expect(copy(now.addingTimeInterval(-20 * 60), made: made).isOlder(than: kept))
+        #expect(!copy(now.addingTimeInterval(-0.5), made: made).isOlder(than: kept))
+        #expect(!copy(now, made: made).isOlder(than: kept))
+        #expect(!copy(now.addingTimeInterval(60), made: made).isOlder(than: kept))
+        // Another household's setting, or one made again, has the same name: always taken.
+        #expect(!copy(now.addingTimeInterval(-20 * 60), made: made, owner: "other").isOlder(than: kept))
+        #expect(!copy(now.addingTimeInterval(-20 * 60), made: made.addingTimeInterval(-60)).isOlder(than: kept))
+        // So is one with no times, and an entry this phone doesn't have or never sent.
+        #expect(!copy(nil, made: made).isOlder(than: kept))
+        #expect(!copy(now.addingTimeInterval(-20 * 60), made: nil).isOlder(than: kept))
+        let record = CKRecord(recordType: "Event", recordID: CKRecord.ID(recordName: "pump"))
+        #expect(!RecordMapping.isOlder(record, than: nil))
+        #expect(!RecordMapping.isOlder(record, than: RecordMapping.systemFields(of: record)))
+    }
+
     @Test func aStoppedSaveIsNotARefusedOne() {
         for code: CKError.Code in [.operationCancelled, .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable,
                                    .requestRateLimited, .notAuthenticated, .accountTemporarilyUnavailable] {

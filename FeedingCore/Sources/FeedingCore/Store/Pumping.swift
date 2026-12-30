@@ -27,17 +27,44 @@ extension HouseholdData {
         return edit(id, by: member, now: now) { $0.payload?.pump?.side = side }
     }
 
-    /// Finishes a running pump now (PU2), with each side's amount, or none ("Later"). An amount
-    /// for a side the pump didn't use is left out. False for a pump already finished, deleted or
-    /// unknown, so a second Finish (the other phone, a tap sent twice) changes nothing.
+    /// Finishes a running pump now (PU2), with each side's amount, or none ("Later"). An amount a
+    /// parent gave is never dropped (30 Dec 2026, "Amounts that disappeared" in
+    /// `20-live-pumping.md`): a side finished with none keeps the one it already has (typed in the
+    /// form while the pump ran), and a pump with an amount on each side is on both.
+    ///
+    /// On a pump that has already ended (the other phone's Finish, or "Later"), only a side with no
+    /// amount yet is filled in, whatever is given for the other, and its end stays. False, with
+    /// nothing changed, when there is nothing to add, and for a pump deleted or unknown.
     @discardableResult
     public mutating func finishPump(_ id: String, leftML: Int?, rightML: Int?, by member: MemberID, now: Date) -> Bool {
-        guard let event = events[id]?.event, event.kind == .pump, event.endedAt == nil, event.deletedAt == nil,
-              let side = events[id]?.snapshot.payload?.pump?.side else { return false }
+        guard let event = events[id]?.event, event.kind == .pump, event.deletedAt == nil,
+              let pump = events[id]?.snapshot.payload?.pump else { return false }
+        let left = PumpAmounts.clean(leftML), right = PumpAmounts.clean(rightML)
+        let finished = event.endedAt == nil ? pump.adding(left: left, right: right)
+                                            : pump.adding(left: pump.leftML ?? left, right: pump.rightML ?? right)
+        guard event.endedAt == nil || finished != pump else { return false }
         return edit(id, by: member, now: now) { snapshot in
-            snapshot.event.endedAt = max(now, snapshot.event.startedAt)
-            snapshot.payload?.pump?.leftML = side == .right ? nil : PumpAmounts.clean(leftML)
-            snapshot.payload?.pump?.rightML = side == .left ? nil : PumpAmounts.clean(rightML)
+            snapshot.event.endedAt = snapshot.event.endedAt ?? max(now, snapshot.event.startedAt)
+            snapshot.payload?.pump = finished
+        }
+    }
+
+    /// Takes a Finish back (its Undo): `before` and `after` are the pump around it. Only what that
+    /// Finish set, and is still so, goes back; an amount another device added since stays, and the
+    /// pump runs again only when nothing else has changed in it.
+    @discardableResult
+    public mutating func undoFinishPump(_ id: String, before: EventSnapshot, after: EventSnapshot, by member: MemberID,
+                                        now: Date) -> Bool {
+        guard let current = events[id]?.snapshot, current.event.deletedAt == nil, let pump = current.payload?.pump,
+              let was = before.payload?.pump, let gave = after.payload?.pump else { return false }
+        var result = pump
+        if pump.leftML == gave.leftML { result.leftML = was.leftML }
+        if pump.rightML == gave.rightML { result.rightML = was.rightML }
+        if pump.side == gave.side { result.side = was.side }
+        result.coverAmounts()
+        return edit(id, by: member, now: now) { snapshot in
+            snapshot.payload?.pump = result
+            if result == was, current.event.endedAt == after.event.endedAt { snapshot.event.endedAt = before.event.endedAt }
         }
     }
 
@@ -54,11 +81,36 @@ extension HouseholdData {
         for stored in events.values {
             let event = stored.event
             guard event.kind == .pump, event.babyID == babyID, event.deletedAt == nil, event.endedAt != nil,
-                  let pump = stored.snapshot.payload?.pump, pump.leftML != nil || pump.rightML != nil else { continue }
+                  let pump = stored.snapshot.payload?.pump, pump.hasAmounts else { continue }
             if let current = latest, (current.event.startedAt, current.event.id) >= (event.startedAt, event.id) { continue }
             latest = (event, pump)
         }
         return (latest?.pump.leftML, latest?.pump.rightML)
+    }
+}
+
+extension PumpDetails {
+    /// True once either side has an amount.
+    public var hasAmounts: Bool { leftML != nil || rightML != nil }
+
+    /// These details with the amounts a Finish gave: one given wins, one not given stays. An amount
+    /// on a side the pump wasn't on makes it a pump on both.
+    func adding(left: Int?, right: Int?) -> PumpDetails {
+        var pump = self
+        pump.leftML = left ?? leftML
+        pump.rightML = right ?? rightML
+        pump.coverAmounts()
+        return pump
+    }
+
+    /// A pump with an amount on a side it wasn't on is on both, so no amount is ever hidden.
+    mutating func coverAmounts() {
+        if (side == .left && rightML != nil) || (side == .right && leftML != nil) { side = .both }
+    }
+
+    /// False when an amount given would replace a different one already there.
+    func accepts(left: Int?, right: Int?) -> Bool {
+        (left == nil || leftML == nil || left == leftML) && (right == nil || rightML == nil || right == rightML)
     }
 }
 

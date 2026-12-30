@@ -17,6 +17,8 @@ struct DayColumn: View {
     @State private var pooDetails: PooDetailsTarget?
     /// The morning card, from the AI card's slim line at the top.
     @State private var morningCard: MorningCardRequest?
+    /// The pump whose Finish is open, from its card at the top (as Home's).
+    @State private var finishingPump: PumpFinish?
 
     private var log: CareLog { CareLog(me: me, babyID: babyID, onUndo: onUndo) }
 
@@ -30,7 +32,8 @@ struct DayColumn: View {
                 // sync problem, an ask, "Last night" or the AI card's line), so the left page never
                 // scrolls (CH10), then the day's totals. Tonight is a card on the left page.
                 VStack(alignment: .leading, spacing: 10) {
-                    HomeTopLines(facts: facts, me: me, babyID: babyID, onUndo: onUndo) {
+                    HomeTopLines(facts: facts, me: me, babyID: babyID, onUndo: onUndo,
+                                 finishPump: { finishingPump = PumpFinish(id: $0) }) {
                         morningCard = MorningCardRequest()
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -69,6 +72,9 @@ struct DayColumn: View {
         }
         .foregroundStyle(Theme.text)
         .background(Theme.background.ignoresSafeArea())
+        .sheet(item: $finishingPump) { finish in
+            PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: onUndo)
+        }
         .sheet(item: $editing) { mode in
             EventEditor(mode: mode, me: me, babyID: babyID)
         }

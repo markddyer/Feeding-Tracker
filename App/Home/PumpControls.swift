@@ -15,10 +15,11 @@ struct PumpingMenu: View {
     /// Drawn as a side button, beside Left, Right and Bottle while this parent's feed runs, so a
     /// pump can start during a feed (Parent A, 15 Dec 2026).
     var sideButton = false
-    /// The Undo card after Finish, as from the card's Finish.
-    var onUndo: ((UndoAction) -> Void)?
-    @State private var earlier = false
-    @State private var finishing: PumpFinish?
+    /// Opens Finish for the pump with this ID, and the form for a pump already over. Both sheets
+    /// belong to `FeedControls`, never to this button: it goes when a feed starts or ends, on either
+    /// phone, and a sheet of its own then closed with what the parent had entered (30 Dec 2026).
+    let finishPump: (String) -> Void
+    let openEarlier: () -> Void
     @State private var taps = 0
 
     private var store: HouseholdStore { AppModel.shared.store }
@@ -28,7 +29,7 @@ struct PumpingMenu: View {
         let mine = data.pumpsInProgress(babyID: babyID, now: Date()).last { data.pumper($0) == me }
         Menu {
             if let mine {
-                Button("Finish pumping") { finishing = PumpFinish(id: mine.id) }
+                Button("Finish pumping") { finishPump(mine.id) }
             } else {
                 Section {
                     ForEach(PumpSide.allCases, id: \.self) { side in
@@ -39,7 +40,7 @@ struct PumpingMenu: View {
                 }
             }
             Section {
-                Button("Earlier pump…") { earlier = true }
+                Button("Earlier pump…") { openEarlier() }
             }
         } label: {
             if sideButton {
@@ -53,8 +54,6 @@ struct PumpingMenu: View {
         .accessibilityLabel("Pumping")
         .accessibilityHint(mine == nil ? "Asks which side: left, right or both, and starts now. Or log an earlier pump."
                                        : "Finish your pump, or log an earlier one.")
-        .sheet(isPresented: $earlier) { EventEditor(mode: .newPump, me: me, babyID: babyID) }
-        .sheet(item: $finishing) { finish in PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: onUndo) }
     }
 
     private func start(_ side: PumpSide) {
@@ -79,7 +78,9 @@ struct PumpCard: View {
     let me: MemberID
     let babyID: String
     let onUndo: (UndoAction) -> Void
-    @State private var finishing: PumpFinish?
+    /// Opens Finish for the pump with this ID. The sheet belongs to the page, never to this card,
+    /// which goes the moment the pump ends on the other phone or the watch (30 Dec 2026).
+    let finishPump: (String) -> Void
     @State private var stopping = false
     @State private var taps = 0
 
@@ -116,7 +117,7 @@ struct PumpCard: View {
                 BigButton(title: "Stop · discard", prominent: false) { stopping = true }
                     .frame(maxWidth: 150)
                     .accessibilityLabel("Stop and discard this pump")
-                BigButton(title: "Finish", prominent: false) { finishing = PumpFinish(id: pump.id) }
+                BigButton(title: "Finish", prominent: false) { finishPump(pump.id) }
                     .accessibilityLabel(mine ? "Finish pumping" : "Finish pumping for \(who ?? "them")")
             }
         }
@@ -128,7 +129,6 @@ struct PumpCard: View {
         } message: {
             Text("It will not be logged. To end a real pump, tap Finish.")
         }
-        .sheet(item: $finishing) { finish in PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: onUndo) }
     }
 
     private func discard() {
@@ -196,6 +196,10 @@ struct PumpFinishSheet: View {
     var onUndo: ((UndoAction) -> Void)?
     @State private var left: Int
     @State private var right: Int
+    /// A wheel this parent turned: it keeps showing, and its amount is saved, whatever another
+    /// device does to the pump's side meanwhile.
+    @State private var leftTurned = false
+    @State private var rightTurned = false
     @Environment(\.dismiss) private var dismiss
 
     private var store: HouseholdStore { AppModel.shared.store }
@@ -206,44 +210,55 @@ struct PumpFinishSheet: View {
         self.babyID = babyID
         self.onUndo = onUndo
         let data = AppModel.shared.store.data
+        let pump = data.events[pumpID]?.snapshot.payload?.pump
         let last = data.lastPumpAmounts(babyID: babyID)
         // On the other parent's phone the wheels start at "Not set", so a quick Save never puts
         // guessed amounts over the pumping parent's own (review, 30 Nov 2026).
         let theirs = data.events[pumpID].map { data.pumper($0.snapshot) != me } ?? false
-        _left = State(initialValue: theirs ? 0 : AmountWheel.start(last.left))
-        _right = State(initialValue: theirs ? 0 : AmountWheel.start(last.right))
+        // A pump that already has an amount starts there, with no guess for a side without one.
+        let guess = !theirs && pump?.hasAmounts != true
+        _left = State(initialValue: pump?.leftML ?? (guess ? AmountWheel.start(last.left) : 0))
+        _right = State(initialValue: pump?.rightML ?? (guess ? AmountWheel.start(last.right) : 0))
     }
 
     var body: some View {
         let pump = store.data.events[pumpID]?.snapshot
-        let side = pump?.payload?.pump?.side ?? .both
-        let running = pump.map { $0.event.endedAt == nil && $0.event.deletedAt == nil } ?? false
+        let details = pump?.payload?.pump
+        let asked = asks(pump)
+        // The amounts as Save would leave them: a side already saved elsewhere counts in the total.
+        let leftML = asked.left ? left : details?.leftML ?? 0
+        let rightML = asked.right ? right : details?.rightML ?? 0
+        let both = (asked.left || details?.leftML != nil) && (asked.right || details?.rightML != nil)
+        let side = both ? PumpSide.both : asked.left ? .left : .right
         let pumper = pump.map { store.data.pumper($0) }
         let name = pumper.flatMap { $0 == me ? nil : AppModel.shared.memberNames[$0] }
         VStack(alignment: .leading, spacing: 14) {
             Text(PumpText.finishQuestion(name: name)).feedText(.title).accessibilityAddTraits(.isHeader)
-            if running {
+            if asked.left || asked.right {
                 HStack(alignment: .top, spacing: 12) {
-                    if side != .right { wheel("Left", $left) }
-                    if side != .left { wheel("Right", $right) }
+                    if asked.left { wheel("Left", $left, turned: $leftTurned, has: details?.leftML != nil) }
+                    if asked.right { wheel("Right", $right, turned: $rightTurned, has: details?.rightML != nil) }
                 }
-                if let total = PumpText.total(side: side, left: left, right: right) {
+                if pump?.event.endedAt != nil, let saved = PumpText.savedAlready(details) {
+                    Text(saved).feedText(.body).foregroundStyle(Theme.textMuted).frame(maxWidth: .infinity)
+                }
+                if let total = PumpText.total(side: side, left: leftML, right: rightML) {
                     // Both sides together, as History will show it (Parent A, 18 Dec 2026).
                     Text(total).feedText(.tileValue)
                         .frame(maxWidth: .infinity)
-                        .contentTransition(.numericText(value: Double(left + right)))
-                        .animation(.default, value: left + right)
+                        .contentTransition(.numericText(value: Double(leftML + rightML)))
+                        .animation(.default, value: leftML + rightML)
                 }
                 HStack(spacing: 8) {
                     BigButton(title: "Later", prominent: false) { finish(withAmounts: false) }
                         .frame(maxWidth: 150)
                         .accessibilityHint("Finishes the pump now. Add the amounts later by editing it.")
                     BigButton(title: "Save", prominent: true) { finish(withAmounts: true) }
-                        .accessibilityLabel(PumpText.spokenSave(side: side, left: left, right: right))
+                        .accessibilityLabel(PumpText.spokenSave(side: side, left: leftML, right: rightML))
                 }
             } else {
-                // Finished or removed on the other phone meanwhile.
-                Text("This pump has already finished.").feedText(.body).foregroundStyle(Theme.textMuted)
+                // Finished with its amounts, or removed, on the other phone or the watch meanwhile.
+                Text(PumpText.alreadyOver(pump)).feedText(.body).foregroundStyle(Theme.textMuted)
                 BigButton(title: "Close", prominent: false) { dismiss() }
             }
         }
@@ -252,15 +267,33 @@ struct PumpFinishSheet: View {
         .foregroundStyle(Theme.text)
         .background(Theme.background.ignoresSafeArea())
         .presentationDetents([.medium, .large])
+        // An amount another device gave shows on a wheel this parent hasn't turned.
+        .onChange(of: details?.leftML) { if !leftTurned, let ml = details?.leftML { left = ml } }
+        .onChange(of: details?.rightML) { if !rightTurned, let ml = details?.rightML { right = ml } }
     }
 
-    private func wheel(_ label: String, _ ml: Binding<Int>) -> some View {
+    /// The sides whose wheels show. While it runs: the side being pumped, and any wheel turned here.
+    /// Once it has ended on the other phone or the watch, only those of them with no amount yet
+    /// (`finishPump` never replaces one then). None for a pump removed.
+    private func asks(_ pump: EventSnapshot?) -> (left: Bool, right: Bool) {
+        guard let pump, pump.event.deletedAt == nil, let details = pump.payload?.pump else { return (false, false) }
+        let running = pump.event.endedAt == nil
+        return ((details.side != .right || leftTurned) && (running || details.leftML == nil),
+                (details.side != .left || rightTurned) && (running || details.rightML == nil))
+    }
+
+    /// `has`: this side already has an amount, so the wheel has no "Not set" (the form takes an
+    /// amount off).
+    private func wheel(_ label: String, _ ml: Binding<Int>, turned: Binding<Bool>, has: Bool) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 6) {
                 FeedMarkView(.pump, size: 16, relativeTo: .subheadline, colour: Theme.pumpMark).accessibilityHidden(true)
                 Text(label).feedText(.label).foregroundStyle(Theme.textMuted)
             }
-            AmountWheel(ml: ml, label: "\(label) side", allowsNotSet: true)
+            AmountWheel(ml: Binding { ml.wrappedValue } set: {
+                ml.wrappedValue = $0
+                turned.wrappedValue = true
+            }, label: "\(label) side", allowsNotSet: !has)
                 .accessibilityLabel("\(label) side")
         }
         .frame(maxWidth: .infinity)
@@ -269,18 +302,16 @@ struct PumpFinishSheet: View {
     private func finish(withAmounts: Bool) {
         let before = store.data.events[pumpID]?.snapshot
         let id = pumpID, me = me
-        let leftML = withAmounts && left > 0 ? left : nil
-        let rightML = withAmounts && right > 0 ? right : nil
-        store.change { _ = $0.finishPump(id, leftML: leftML, rightML: rightML, by: me, now: Date()) }
+        // Only the sides whose wheels show: another wheel still holds the last pump's amount. A wheel
+        // nobody turned never replaces an amount.
+        let asked = asks(before), now = before?.payload?.pump
+        let leftML = withAmounts && asked.left && left > 0 && (leftTurned || now?.leftML == nil) ? left : nil
+        let rightML = withAmounts && asked.right && right > 0 && (rightTurned || now?.rightML == nil) ? right : nil
+        let finished = store.change { $0.finishPump(id, leftML: leftML, rightML: rightML, by: me, now: Date()) }
         dismiss()
-        guard let before, let after = store.data.events[id]?.snapshot, after.event.endedAt != nil else { return }
-        let changed = EventSnapshot.changedFields(from: before, to: after)
+        guard finished, let before, let after = store.data.events[id]?.snapshot else { return }
         onUndo?(UndoAction(message: PumpText.finished(after.payload?.pump)) {
-            AppModel.shared.store.change { data in
-                data.edit(id, by: me, now: Date()) { current in
-                    for field in changed { current.copy(field, from: before) }
-                }
-            }
+            AppModel.shared.store.change { _ = $0.undoFinishPump(id, before: before, after: after, by: me, now: Date()) }
         })
     }
 }
@@ -328,7 +359,20 @@ enum PumpText {
 
     /// The Undo card after Finish: "Pumped 110 ml", or "Pumping finished".
     static func finished(_ pump: PumpDetails?) -> String {
-        guard let pump, pump.leftML != nil || pump.rightML != nil else { return "Pumping finished" }
+        guard let pump, pump.hasAmounts else { return "Pumping finished" }
         return "Pumped \(pump.totalML) ml"
+    }
+
+    /// Beside Finish's one wheel, when the other side was saved elsewhere meanwhile.
+    static func savedAlready(_ pump: PumpDetails?) -> String? {
+        if let ml = pump?.leftML { return "Left is saved: \(ml) ml" }
+        if let ml = pump?.rightML { return "Right is saved: \(ml) ml" }
+        return nil
+    }
+
+    /// In place of Finish's wheels, once there is nothing left to ask.
+    static func alreadyOver(_ pump: EventSnapshot?) -> String {
+        guard let pump, pump.event.deletedAt == nil else { return "This pump has been removed." }
+        return "This pump has already finished: \(pump.payload?.pump?.totalML ?? 0) ml."
     }
 }

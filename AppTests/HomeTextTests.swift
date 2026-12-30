@@ -24,6 +24,21 @@ struct HomeTextTests {
         #expect(HomeText.spokenElapsed(30) == "0 minutes")
     }
 
+    /// Finish's sheet, once the pump was finished with its amounts, or removed, elsewhere.
+    @Test func finishSaysWhatThePumpAlreadyHas() {
+        var event = Event(id: "pump", babyID: "baby", kind: .pump, startedAt: Date(), endedAt: Date(), timeZoneID: "Europe/London",
+                          loggedBy: MemberID(rawValue: "a"), createdAt: Date(), modifiedAt: Date())
+        let payload = EventPayload(pump: PumpDetails(side: .both, leftML: 60, rightML: 50))
+        #expect(PumpText.alreadyOver(EventSnapshot(event: event, payload: payload)) == "This pump has already finished: 110 ml.")
+        event.deletedAt = Date()
+        #expect(PumpText.alreadyOver(EventSnapshot(event: event, payload: payload)) == "This pump has been removed.")
+        #expect(PumpText.alreadyOver(nil) == "This pump has been removed.")
+        // One side saved elsewhere: its amount beside the other's wheel.
+        #expect(PumpText.savedAlready(PumpDetails(side: .both, leftML: 60)) == "Left is saved: 60 ml")
+        #expect(PumpText.savedAlready(PumpDetails(side: .both, rightML: 50)) == "Right is saved: 50 ml")
+        #expect(PumpText.savedAlready(PumpDetails(side: .both)) == nil)
+    }
+
     /// A pump on both sides shows its total under the two wheels, and Save says it (Parent A, 18
     /// Dec 2026). One side's wheel is its own total; a side "Not set" adds nothing, as in History.
     @Test func aPumpOnBothSidesShowsItsTotal() {

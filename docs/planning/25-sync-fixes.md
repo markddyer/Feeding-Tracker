@@ -146,6 +146,22 @@ a minute late, or a missing line on Home, and each needing two things in the sam
 - A note saved while a delete is being sent keeps this phone alerting until the note is sent (6).
 - Home says nothing when the only alert the rule adds at night is the gentle "window opens" nudge (8).
 
+## An older copy (30 Dec 2026)
+
+A fetch reads iCloud at one moment and hands over what it read a little later. An entry this phone
+saved in between was then put back to how it was before, until the next fetch. Now an entry or
+setting whose copy from iCloud is older than the one this phone already has, by iCloud's own times
+(`CKRecord.modificationDate`) and by more than a second, is left out (`RecordMapping.isOlder`). In
+doubt it is taken: an older copy is put right by the next fetch, but a newer one left out would never
+come again. Codex's review added three rules. Only two copies of one record compare (the same record
+ID and iCloud creation time), as a setting has a fixed name that another household's has too. What an
+older copy says of when a feed's start was first saved is still kept (`noteOlderCopy`), as the alarms'
+limit on a fast clock's start comes from it. And the copy that comes with a refused save is left
+out the same way, and a change still waiting goes again on top of the newer copy; the second such
+answer running is taken, so a save never goes round for ever. The log says
+how many a fetch left out. Found while looking for a pump's lost amounts (`20-live-pumping.md`,
+"Amounts that disappeared"); not seen on a phone.
+
 ## The log
 
 `Library/Caches/sync-log.txt` in the App Group, the last 600 lines, on the phone only. In the real

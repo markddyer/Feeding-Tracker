@@ -159,6 +159,20 @@ public struct PumpDetails: Hashable, Sendable, Codable {
     }
 
     public var totalML: Int { (leftML ?? 0) + (rightML ?? 0) }
+
+    /// The details after the form's save, part by part (30 Dec 2026, "Amounts that disappeared" in
+    /// `20-live-pumping.md`): the side and each amount the form changed take the form's version, and
+    /// one it left alone keeps `current`, the phone's copy now. So amounts that came while the form
+    /// was open (Finish on the watch or the other phone) are never undone by it, and with an amount
+    /// on each side the pump is on both.
+    public static func afterEdit(original: PumpDetails, draft: PumpDetails, current: PumpDetails) -> PumpDetails {
+        var result = current
+        if draft.leftML != original.leftML { result.leftML = draft.leftML }
+        if draft.rightML != original.rightML { result.rightML = draft.rightML }
+        if draft.side != original.side { result.side = draft.side }
+        result.coverAmounts()
+        return result
+    }
 }
 
 /// What was in a nappy (`docs/planning/06-more-than-feeds.md`, Q2: one tap, wee, poo or both).

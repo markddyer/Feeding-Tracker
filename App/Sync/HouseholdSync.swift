@@ -59,6 +59,8 @@ final class HouseholdSync {
     @ObservationIgnored private var sharedEngine: CKSyncEngine?
     /// The local revision sent for each record, to confirm exactly what iCloud saved.
     @ObservationIgnored private var inFlight: [String: Int] = [:]
+    /// Records whose last save clash was answered with a copy older than this phone's own.
+    @ObservationIgnored private var olderClashes: Set<String> = []
     /// Records that failed for a reason a retry won't fix. Tried again on the next foreground.
     @ObservationIgnored private var blocked: Set<String> = []
     /// The message a failed send put up, so a later good send can take it down.
@@ -767,9 +769,15 @@ final class HouseholdSync {
             SyncLog.add("fetched (\(Self.key(scope))): \(changes.modifications.map { "\($0.record.recordType) \($0.record.recordID.recordName)" }), deleted \(changes.deletions.count)")
             SyncLog.note("got \(changes.modifications.count) (\(Self.key(scope)))")
             if quietFetches.contains(scope) { quietNews = true }
+            var older = 0
             store.applySync { data in
                 for modification in changes.modifications {
-                    Self.receive(modification.record, into: &data)
+                    // Read before this phone's own latest save of the same entry: it would undo it.
+                    if leftOutAsOlder(modification.record, in: &data) {
+                        older += 1
+                    } else {
+                        Self.receive(modification.record, into: &data)
+                    }
                 }
                 for deletion in changes.deletions {
                     if deletion.recordType == "Event" {
@@ -783,6 +791,7 @@ final class HouseholdSync {
                     }
                 }
             }
+            if older > 0 { SyncLog.note("left out \(older) older than this phone's own") }
             lastFetchAt = Date()
             lastNewsAt = Date()
             scheduleUploads()
@@ -802,6 +811,7 @@ final class HouseholdSync {
             store.applySync { data in
                 for record in sent.savedRecords {
                     let name = record.recordID.recordName
+                    olderClashes.remove(name)
                     let fields = RecordMapping.systemFields(of: record)
                     let revision = inFlight.removeValue(forKey: name) ?? -1
                     if data.events[name] != nil {
@@ -916,7 +926,18 @@ final class HouseholdSync {
         case .serverRecordChanged:
             // A save clash: merge this phone's changes onto iCloud's copy; they go again if needed.
             if let server = error.serverRecord {
-                store.applySync { Self.receive(server, into: &$0) }
+                store.applySync { data in
+                    // A fetch may have brought a newer copy before this answer came: the older one
+                    // must not undo it (a feed's start moved earlier, say, which the alarms read). A
+                    // change still waiting goes again on top of the newer copy. Twice running, the
+                    // answer is taken, so a save can never go round for ever.
+                    if !olderClashes.contains(name), leftOutAsOlder(server, in: &data) {
+                        olderClashes.insert(name)
+                    } else {
+                        olderClashes.remove(name)
+                        Self.receive(server, into: &data)
+                    }
+                }
             }
         case .zoneNotFound:
             if role == .owner, let privateEngine {
@@ -1030,6 +1051,21 @@ final class HouseholdSync {
     // MARK: Helpers
 
     private static func key(_ scope: CKDatabase.Scope) -> String { scope == .private ? "private" : "shared" }
+
+    /// True, and `record` must not be taken, when it is older than this phone's own copy. What it
+    /// says of when a feed's start was first saved is kept, as the alarms read that.
+    private func leftOutAsOlder(_ record: CKRecord, in data: inout HouseholdData) -> Bool {
+        guard RecordMapping.isOlder(record, than: keptFields(of: record, in: data)) else { return false }
+        if let event = RecordMapping.event(from: record) { data.noteOlderCopy(of: event) }
+        return true
+    }
+
+    /// The system fields kept with this phone's copy of `record`, if it has one.
+    private func keptFields(of record: CKRecord, in data: HouseholdData) -> Data? {
+        let name = record.recordID.recordName
+        if record.recordType == "Event" { return data.events[name]?.systemFields }
+        return plainKey(cloudName: name, in: data).flatMap { data.plainRecords[$0]?.systemFields }
+    }
 
     /// The phone's key for the plain record iCloud knows by `cloudName`.
     private func plainKey(cloudName: String, in data: HouseholdData) -> String? {

@@ -31,11 +31,10 @@ struct PumpingTests {
         #expect(data.events[id]?.snapshot.payload?.pump?.side == .left)
 
         let end = now.addingTimeInterval(20 * 60)
-        let ok2 = data.finishPump(id, leftML: 70, rightML: 40, by: parentB, now: end)
+        let ok2 = data.finishPump(id, leftML: 70, rightML: nil, by: parentB, now: end)
         #expect(ok2)
         let pump = try #require(data.events[id]?.snapshot)
         #expect(pump.event.endedAt == end)
-        // Only the side used keeps its amount.
         #expect(pump.payload?.pump == PumpDetails(side: .left, leftML: 70, rightML: nil))
         #expect(data.pumpsInProgress(babyID: baby, now: end).isEmpty)
         // A second Finish, or a side change afterwards, changes nothing.
@@ -141,11 +140,11 @@ struct PumpingTests {
         #expect(apply(&data, .pumpSide(id: "p1", side: .right), at: now.addingTimeInterval(60)) == .applied)
         #expect(apply(&data, .pumpSide(id: "p1", side: .right), at: now.addingTimeInterval(60)) == .unchanged)
         let end = now.addingTimeInterval(1200)
-        #expect(apply(&data, .finishPump(id: "p1", leftML: 30, rightML: 80), at: end) == .applied)
+        #expect(apply(&data, .finishPump(id: "p1", leftML: nil, rightML: 80), at: end) == .applied)
         #expect(data.events["p1"]?.snapshot.payload?.pump == PumpDetails(side: .right, rightML: 80))
         #expect(data.events["p1"]?.event.endedAt == end)
         // The same Finish again changes nothing; a different one after it is turned down.
-        #expect(apply(&data, .finishPump(id: "p1", leftML: 30, rightML: 80), at: end) == .unchanged)
+        #expect(apply(&data, .finishPump(id: "p1", leftML: nil, rightML: 80), at: end) == .unchanged)
         #expect(apply(&data, .finishPump(id: "p1", leftML: nil, rightML: 20), at: end) == .refused)
         // A finished pump isn't discarded from the watch.
         #expect(apply(&data, .discardPump(id: "p1"), at: end) == .refused)
@@ -188,12 +187,13 @@ struct PumpingTests {
         let onB = merge(local: finished, server: changed, changedLocally: [.endedAt, .pump])
         #expect(onB.snapshot.event.endedAt == now.addingTimeInterval(600))
         #expect(onB.snapshot.payload?.pump == PumpDetails(side: .both, leftML: 50, rightML: 40))
-        // Two Finishes with amounts: the later one wins, as for any field.
+        // Two Finishes with amounts: the later one wins, and a side it left out keeps the other's
+        // (30 Dec 2026).
         var finishedOnA = base
         finishedOnA.finishPump(id, leftML: 70, rightML: nil, by: parentA, now: now.addingTimeInterval(700))
         let later = try #require(finishedOnA.events[id]?.snapshot)
         let both = merge(local: later, server: finished, changedLocally: [.endedAt, .pump])
-        #expect(both.snapshot.payload?.pump == PumpDetails(side: .both, leftML: 70, rightML: nil))
+        #expect(both.snapshot.payload?.pump == PumpDetails(side: .both, leftML: 70, rightML: 40))
     }
 
     // MARK: Who is pumping

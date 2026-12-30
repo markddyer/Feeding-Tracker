@@ -93,6 +93,31 @@ struct EffectiveStartTests {
         #expect(data.allEvents.latestFeedStart(babyID: baby, now: .distantFuture) == at(2026, 12, 11, 10, 44))
     }
 
+    /// An older copy that arrives late is left out (`RecordMapping.isOlder`, 30 Dec 2026), but when
+    /// it says the start was saved earlier than this phone knew, the limit moves earlier with it.
+    @Test func anOlderCopyStillGivesTheStartsEarlierLimit() {
+        var event = feed(at(2026, 12, 11, 11, 5), id: "f", serverCreatedAt: at(2026, 12, 11, 10, 0))
+        event.createdAt = at(2026, 12, 11, 10, 0)
+        event.savedStart = SavedStart(start: event.startedAt, at: at(2026, 12, 11, 11, 4))
+        var data = HouseholdData()
+        data.receiveEvent(event, systemFields: Data([2]))
+        #expect(data.allEvents.latestFeedStart(babyID: baby, now: .distantFuture) == at(2026, 12, 11, 11, 5))
+        var older = event
+        older.payload = Data([0])
+        older.savedStart = SavedStart(start: event.startedAt, at: at(2026, 12, 11, 11, 0))
+        let before = data
+        data.noteOlderCopy(of: older)
+        #expect(data.allEvents.latestFeedStart(babyID: baby, now: .distantFuture) == at(2026, 12, 11, 11, 1))
+        #expect(data.events["f"]?.event.payload == event.payload)
+        #expect(data.events["f"]?.systemFields == Data([2]))
+        #expect(data.mustBeSavedAtOnce(after: before))
+        // An older copy about another start says nothing of this one.
+        older.startedAt = at(2026, 12, 11, 10, 0)
+        older.savedStart = SavedStart(start: older.startedAt, at: at(2026, 12, 11, 10, 0))
+        data.noteOlderCopy(of: older)
+        #expect(data.allEvents.latestFeedStart(babyID: baby, now: .distantFuture) == at(2026, 12, 11, 11, 1))
+    }
+
     /// A clash with the other phone's change merges onto iCloud's copy, limit and all.
     @Test func aMergeKeepsTheLimitOfTheStartItKeeps() throws {
         var mine = HouseholdData()

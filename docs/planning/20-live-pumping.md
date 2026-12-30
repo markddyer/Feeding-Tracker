@@ -142,12 +142,55 @@ and the spreadsheet's "Pumped" column already showed it.
   Save and Later, as it had when a pump ran with no feed.
 - **Second round** (Sol and Astra on the same diff, to compare them; Parent A then chose Sol for
   every review). Fixed: a pump logged afterwards on the watch (Earlier) had no total. Left for later,
-  each rare: the iPhone's side change that reaches the watch only after its Save drops the right
-  amount (`finishPump` keeps only the current side's amounts); the iPhone's Finish sheet, opened
-  from a running feed, closes if that feed is finished on another device meanwhile (the pump runs on,
-  with Finish on its card); "Pumping" may be cut at the largest text sizes on a 42 mm watch (the
+  each rare (the first two were fixed on 30 Dec 2026, below): the iPhone's side change that reaches
+  the watch only after its Save drops the right amount; the iPhone's Finish sheet, opened from a
+  running feed, closes if that feed is finished on another device meanwhile; "Pumping" may be cut at the largest text sizes on a 42 mm watch (the
   short tile's words shrink to 60 % only, as for the other short tiles); and a pump started on the
   watch of the parent who doesn't breastfeed, with "Who breastfeeds?" set to the other parent,
   belongs to that parent (`pumper`), so the first watch shows "This pump was finished on the iPhone"
   while it runs.
 
+## Amounts that disappeared (30 Dec 2026)
+
+Parent A reported that a pump Parent B logs sometimes loses its amounts while the entry stays, and,
+not yet certain, that a whole pump sometimes goes. Tests written before the fix showed each of these
+losing them. Which one Parent B meets is not known.
+
+| # | What happened | Now |
+|---|---|---|
+| 1 | Amounts typed in the form (from Recent or History) while the pump still counted as running. It stayed on Home as running, out of the totals. "Later" there, or a Save with the wheels at "Not set" on the other phone, cleared the amounts; Stop · discard removed the pump. | An amount typed for a running pump turns "Finished" on, so its card goes. Finish never clears an amount: a side with none given keeps what it has. |
+| 2 | The watch's amounts were turned away when the pump had already ended with none ("Later" on the phone, or the other phone's Finish). | Finish on a pump already ended adds each side it lacks, whatever it says of the other, and never changes one that is there, or its end. The watch's Finish screen stays open when the pump ends elsewhere. |
+| 3 | The watch's right amount was dropped when the side had been changed on the iPhone. | An amount given is kept, and the pump becomes Both. The phone's Finish sends only the sides whose wheels show. |
+| 4 | Stop · discard on a phone or watch that hadn't heard the pump was finished removed it with its amounts. | The merge keeps a pump finished with amounts against a discard made while it still ran there, both ways round. A pump deleted once finished still goes. |
+| 5 | The Finish sheet hung on the pump's card or the Pumping button, and "Earlier pump…" on that button. Each goes when a pump or feed starts or ends on the other phone or the watch, and the sheet closed with what had been entered. | The sheets belong to `HomeView`, `DayColumn` and `FeedControls`. If the pump ended elsewhere, the wheel of each side with no amount stays and Save adds it ("Left is saved: 60 ml" beside the other); with every amount there, the sheet says "This pump has already finished: 110 ml." A wheel this parent turned stays, and is saved, even if the side is changed elsewhere. |
+| 6 | A form open while the watch or the other phone finished the pump wiped those amounts when its side or an amount was changed. | The form saves the side and each amount apart (`PumpDetails.afterEdit`). |
+| 7 | A fetch could hand over a copy read before this phone's own save, and put the pump back to how it was until the next fetch. | Left out, by iCloud's own times (`25-sync-fixes.md`, "An older copy"). |
+
+- Finish's wheels start at the pump's own amounts when it has them, and then have no "Not set".
+- The rules are in `Store/Pumping.swift` (`finishPump`, `PumpDetails.accepts`), `Model/Details.swift`
+  (`afterEdit`), `Model/EventMerge.swift` and `Watch/WatchActions.swift`. No schema or payload
+  change, no AI part, and nothing the alerts read.
+- **Both phones update the same day**: an older build still clears the amounts by its own Finish or
+  discard. Amounts already lost can't be brought back by the app; they are typed in again in History.
+- **Codex's review** (`gpt-6.2-sol`, high effort: 156 seconds, 2.06 million tokens in, 1.92 million of
+  them cached, 9,400 out; 10 points and one more). Fixed: a Finish on each phone, each with one
+  side's amount, lost the earlier one's (the merge now joins them); a late Finish that differed on
+  one side lost the side that had none; the Finish sheet lost a turned wheel when the other device
+  gave the other side, or changed the side; Undo of a Finish took back an amount another device had
+  added since (`undoFinishPump`); the form could save a Left pump with a right amount, hidden, then
+  cleared by the next save (`coverAmounts`); the watch's Finish screen closed when the pump ended on
+  the phone; and three points on the older-copy guard (`25-sync-fixes.md`). Left as they were: a
+  stale Stop · discard of a pump finished with "Later", whose amounts are being added in the same few
+  seconds, still removes it; and a watch tap for a pump removed since can wait up to a day for an
+  answer (there before).
+- **Second round** (110 seconds, 0.83 million tokens in, 0.74 million of them cached, 6,900 out; 5
+  points). Fixed: the joined amounts were lost if iCloud's same copy was fetched again before they were
+  sent; an older answer to a refused save could still be taken while a change waited
+  (`25-sync-fixes.md`); the watch's Finish screen went back to the old side when the pump ended after
+  a side change. Known limits, each needing both parents to finish the same pump on their own phones
+  within the same few seconds: two amounts added to a pump that had already ended with "Later" (the
+  later one wins); and Undo of a Finish on one phone, before it hears of the other phone's.
+- **Tests**: `PumpAmountsKeptTests` (core), `SyncChecksTests.anOlderCopyNeverReplacesANewerOne`,
+  `HomeTextTests.finishSaysWhatThePumpAlreadyHas`, and `PumpingFlowTests` (an amount in the form ends
+  a running pump; Finish and "Earlier pump…" stay open while the other phone acts, with
+  `-sampleElsewhere pumpLater`, `pumpLeft`, `pumpAmounts` or `feedStarts`).

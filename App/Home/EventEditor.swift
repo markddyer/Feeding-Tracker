@@ -410,9 +410,9 @@ struct EventEditor: View {
             Picker("Side", selection: Binding {
                 side
             } set: { newSide in
+                // The hidden side's amount goes only on Save, so a look at Left and back to Both
+                // loses nothing.
                 draft.payload?.pump?.side = newSide
-                if newSide == .left { draft.payload?.pump?.rightML = nil }
-                if newSide == .right { draft.payload?.pump?.leftML = nil }
             }) {
                 Text("Left").tag(PumpSide.left)
                 Text("Right").tag(PumpSide.right)
@@ -438,6 +438,10 @@ struct EventEditor: View {
             value ?? 0
         } set: { ml in
             draft.payload?.pump?[keyPath: keyPath] = ml == 0 ? nil : ml
+            // An amount means the pump is over: a running one ends now ("Finished", above, can be
+            // turned off again). Left running, its card stayed on Home, and "Later" or Stop ·
+            // discard there took the amounts away (30 Dec 2026).
+            if ml > 0, !finished, draft.event.isRunningPump(at: Date()) { finished = true }
         }, in: 0...400, step: 10) {
             shapeRow(.pump, label, value.map { "\($0) ml" }, unset: "not set")
         }
@@ -470,6 +474,12 @@ struct EventEditor: View {
     private func save(_ lastChange: ((inout EventSnapshot) -> Void)? = nil) {
         var final = draft
         if !finished { final.event.endedAt = nil }
+        // A side taken off in the form takes its amount with it. An amount the form never showed
+        // (saved on a side the pump wasn't on, by an older build) stays.
+        if let pump = final.payload?.pump, let was = original.payload?.pump {
+            if pump.side == .left, was.side != .left || was.rightML == nil { final.payload?.pump?.rightML = nil }
+            if pump.side == .right, was.side != .right || was.leftML == nil { final.payload?.pump?.leftML = nil }
+        }
         lastChange?(&final)
         let store = AppModel.shared.store
         let me = me
@@ -494,6 +504,10 @@ struct EventEditor: View {
                             current.payload?.feed?.bottles = FeedDetails.bottlesAfterEdit(
                                 original: original.payload?.feed?.bottles ?? [], draft: final.payload?.feed?.bottles ?? [],
                                 current: now)
+                        } else if field == .pump, let was = original.payload?.pump, let mine = final.payload?.pump,
+                                  let now = current.payload?.pump {
+                            // Part by part too: amounts that came while the form was open stay.
+                            current.payload?.pump = PumpDetails.afterEdit(original: was, draft: mine, current: now)
                         } else {
                             current.copy(field, from: final)
                         }

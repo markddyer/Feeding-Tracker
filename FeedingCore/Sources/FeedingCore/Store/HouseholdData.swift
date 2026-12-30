@@ -501,6 +501,17 @@ public struct HouseholdData: Hashable, Sendable, Codable {
 
     // MARK: Sync: receiving
 
+    /// A copy older than this phone's own came from iCloud (`RecordMapping.isOlder`): it changes
+    /// nothing but what it says of when this start was first saved. The alarms' limit on a start a
+    /// fast clock gave comes from that (`Event.savedStart`), and must never be later for want of it.
+    public mutating func noteOlderCopy(of server: Event) {
+        guard var stored = events[server.id],
+              let first = SavedStart.of(stored.event.startedAt, in: [stored.event.savedStart, server.savedStart]),
+              first != stored.event.savedStart else { return }
+        stored.event.savedStart = first
+        events[server.id] = stored
+    }
+
     /// A copy of an event came from iCloud: from a fetch, or with a save clash. With no local
     /// changes waiting, it replaces ours. Otherwise this phone's changes are merged onto it, field
     /// by field, and sent again on top of iCloud's version.

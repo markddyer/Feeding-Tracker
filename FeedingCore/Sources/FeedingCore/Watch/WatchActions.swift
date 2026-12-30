@@ -419,15 +419,14 @@ extension HouseholdData {
         case .finishPump(let id, let leftML, let rightML):
             guard let snapshot = events[id]?.snapshot, snapshot.event.kind == .pump, snapshot.event.deletedAt == nil
             else { return unknownPump(id, request) }
-            if snapshot.event.endedAt != nil {
-                // Finished already: by this same tap sent twice, or by the other phone.
-                let pump = snapshot.payload?.pump
-                let same = pump?.leftML == (pump?.side == .right ? nil : PumpAmounts.clean(leftML))
-                    && pump?.rightML == (pump?.side == .left ? nil : PumpAmounts.clean(rightML))
-                return same ? .unchanged : .refused
+            // Finished already (on the iPhone or the other phone, perhaps with "Later"): amounts
+            // it lacks are filled in, never replaced. The same tap sent twice changes nothing.
+            if finishPump(id, leftML: leftML, rightML: rightML, by: me, now: max(at, snapshot.event.startedAt)) {
+                outcome = .applied
+            } else {
+                let same = snapshot.payload?.pump?.accepts(left: PumpAmounts.clean(leftML), right: PumpAmounts.clean(rightML))
+                return snapshot.event.endedAt != nil && same == true ? .unchanged : .refused
             }
-            outcome = finishPump(id, leftML: leftML, rightML: rightML, by: me, now: max(at, snapshot.event.startedAt))
-                ? .applied : .refused
         case .discardPump(let id):
             guard let event = events[id]?.event, event.kind == .pump else { return unknownPump(id, request) }
             guard event.deletedAt == nil else { return .unchanged }

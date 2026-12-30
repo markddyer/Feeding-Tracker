@@ -24,6 +24,33 @@ enum RecordMapping {
         return CKRecord(coder: unarchiver)
     }
 
+    /// True when `record` is an older save than the copy this phone already has (`keptFields`, its
+    /// system fields). A fetch reads iCloud at one moment and hands over what it read later, so an
+    /// entry this phone saved in between could be put back to how it was before (30 Dec 2026, a
+    /// pump's amounts; `25-sync-fixes.md`).
+    static func isOlder(_ record: CKRecord, than keptFields: Data?) -> Bool {
+        guard let kept = self.record(fromSystemFields: keptFields) else { return false }
+        return SavedCopy(record).isOlder(than: SavedCopy(kept))
+    }
+
+    /// Which record a copy is of, and when iCloud saved it. Every time is iCloud's own.
+    struct SavedCopy {
+        var recordID: CKRecord.ID
+        var createdAt: Date?
+        var savedAt: Date?
+
+        /// Only two copies of one record compare: a setting has a fixed name, so another household's
+        /// (or another iCloud account's) has the same one, but not the same creation time. A second
+        /// of doubt counts as not older: an older copy taken by mistake is put right by the next
+        /// fetch, but a newer one left out would never come again.
+        func isOlder(than kept: SavedCopy) -> Bool {
+            guard recordID == kept.recordID, let createdAt, let keptCreatedAt = kept.createdAt,
+                  abs(createdAt.timeIntervalSince(keptCreatedAt)) < 0.01, let savedAt, let keptSavedAt = kept.savedAt
+            else { return false }
+            return keptSavedAt.timeIntervalSince(savedAt) > 1
+        }
+    }
+
     // MARK: Events
 
     static func record(for stored: StoredEvent, zoneID: CKRecordZone.ID) -> CKRecord {
@@ -215,5 +242,11 @@ enum RecordMapping {
     static func tallyPayload(from record: CKRecord) -> Data? {
         guard record.recordType == mediaTallyType else { return nil }
         return record.encryptedValues["payload"] as? Data
+    }
+}
+
+extension RecordMapping.SavedCopy {
+    init(_ record: CKRecord) {
+        self.init(recordID: record.recordID, createdAt: record.creationDate, savedAt: record.modificationDate)
     }
 }

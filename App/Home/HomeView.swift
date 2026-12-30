@@ -26,6 +26,9 @@ struct HomeView: View {
     @State private var careEditing: CareEditor.Mode?
     /// The morning card, from the afternoon's slim line (with no night's entries).
     @State private var morningCard: MorningCardRequest?
+    /// The pump whose Finish is open, from its card. Here, not on the card, which goes when the
+    /// pump ends elsewhere (`PumpCard`).
+    @State private var finishingPump: PumpFinish?
     /// Tonight's window, from its card on the open Duo (`TonightSheet`).
     @State private var showingTonight = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -54,7 +57,8 @@ struct HomeView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            HomeTopLines(facts: facts, me: me, babyID: babyID, onUndo: { undo = $0 }) {
+                            HomeTopLines(facts: facts, me: me, babyID: babyID, onUndo: { undo = $0 },
+                                         finishPump: { finishingPump = PumpFinish(id: $0) }) {
                                 morningCard = MorningCardRequest()
                             }
                             HeroTile(facts: facts)
@@ -117,6 +121,9 @@ struct HomeView: View {
         .sheet(item: $morningCard) { request in
             InsightCardSheet(kind: .morning, night: request.night)
         }
+        .sheet(item: $finishingPump) { finish in
+            PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: { undo = $0 })
+        }
         .sheet(isPresented: $showingTonight) {
             TonightSheet(me: me, babyID: babyID, onUndo: { undo = $0 })
         }
@@ -177,8 +184,31 @@ struct HomeView: View {
         case "bath": log.bath()
         default: break
         }
+        actElsewhere()
         #endif
     }
+
+    #if FEEDING_DEV
+    /// Feeding Dev only: `-sampleElsewhere pumpLater` (or `pumpLeft`, `pumpAmounts`, `feedStarts`)
+    /// does what the other phone could, 8 seconds after launch, while a sheet is open here: finishes
+    /// the running pump with no amounts, with 60 ml on the left, or with 60 and 50 ml; or starts a feed.
+    private func actElsewhere() {
+        guard let act = UserDefaults.standard.string(forKey: "sampleElsewhere") else { return }
+        let store = model.store, babyID = babyID
+        let other = model.memberNames.keys.sorted().first { $0 != me } ?? me
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            store.applySync { data in
+                if act == "feedStarts" {
+                    data.startFeed(babyID: babyID, side: nil, bottle: .formula, by: other, timeZoneID: "Europe/London", now: Date())
+                } else if let pump = data.pumpsInProgress(babyID: babyID, now: Date()).last {
+                    data.finishPump(pump.id, leftML: act == "pumpLater" ? nil : 60, rightML: act == "pumpAmounts" ? 50 : nil,
+                                    by: other, now: Date())
+                }
+            }
+        }
+    }
+    #endif
 
     /// Feeding Dev only: launch with `-homeAtBottom YES` to open the page scrolled to its end,
     /// for screenshots of the lower tiles.
@@ -201,6 +231,8 @@ struct HomeTopLines: View {
     let me: MemberID
     let babyID: String
     let onUndo: (UndoAction) -> Void
+    /// Opens Finish for a running pump.
+    let finishPump: (String) -> Void
     /// Opens the morning card from the slim line.
     let openCard: () -> Void
 
@@ -212,7 +244,7 @@ struct HomeTopLines: View {
         }
         // A pump running, on both phones (`20-live-pumping.md`, PU3).
         ForEach(facts.data.pumpsInProgress(babyID: babyID, now: facts.now), id: \.id) { pump in
-            PumpCard(pump: pump, facts: facts, me: me, babyID: babyID, onUndo: onUndo)
+            PumpCard(pump: pump, facts: facts, me: me, babyID: babyID, onUndo: onUndo, finishPump: finishPump)
         }
         // Each morning until 12:00: last night, as a handover (X3, DD4), with the AI's card when
         // there is one (AI insights, the parents' pick A). From then until the night starts, the

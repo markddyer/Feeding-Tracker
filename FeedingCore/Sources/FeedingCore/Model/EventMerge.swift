@@ -144,7 +144,9 @@ public struct MergeResult: Hashable, Sendable {
 ///
 /// Only the fields this phone changed are considered. For each, this phone's edit wins when its
 /// stamp is later than the stamp on iCloud's copy. Everything else keeps iCloud's value, so a
-/// correction made on the other phone is never overwritten by an old copy.
+/// correction made on the other phone is never overwritten by an old copy. A pump has two rules of
+/// its own, below: its amounts, and a pump finished with amounts, are never lost to the other
+/// phone's older picture of it.
 ///
 /// A first's photo lists are the exception, whether or not they changed here (an older copy can
 /// also arrive late):
@@ -178,9 +180,7 @@ public func merge(local: EventSnapshot, server: EventSnapshot, changedLocally: S
     // 2026): a side change made on the other phone while it ran (or its Undo) carries no amounts,
     // and must never replace them, whichever stamp is later. Both phones end on the same details.
     if result.event.kind == .pump, result.event.endedAt != nil {
-        func hasAmounts(_ snapshot: EventSnapshot) -> Bool {
-            snapshot.payload?.pump.map { $0.leftML != nil || $0.rightML != nil } ?? false
-        }
+        func hasAmounts(_ snapshot: EventSnapshot) -> Bool { snapshot.payload?.pump?.hasAmounts == true }
         let later = [local.payload?.stamp(.pump), server.payload?.stamp(.pump)].compactMap { $0 }.max()
         if !hasAmounts(result) {
             if hasAmounts(server), applied.contains(.pump) {
@@ -194,6 +194,43 @@ public func merge(local: EventSnapshot, server: EventSnapshot, changedLocally: S
                 overruled.remove(.pump)
                 applied.insert(.pump)
             }
+        } else if hasAmounts(local), hasAmounts(server), changedLocally.isSuperset(of: [.endedAt, .pump]),
+                  let mine = local.event.endedAt, let theirs = server.event.endedAt, abs(mine.timeIntervalSince(theirs)) > 0.01,
+                  let kept = result.payload?.pump, let other = (applied.contains(.pump) ? server : local).payload?.pump {
+            // Finished on both phones before either heard of the other (two ends), each with its
+            // amounts: the later Finish wins, and a side only the other gave stays (30 Dec 2026).
+            // Its stamp is a moment later than both, so the same copy from iCloud, fetched again
+            // before this is sent, doesn't undo it.
+            let joined = kept.adding(left: kept.leftML ?? other.leftML, right: kept.rightML ?? other.rightML)
+            if joined != kept {
+                result.payload?.pump = joined
+                if let later { result.payload?.setStamp(.pump, FieldStamp(at: later.at.addingTimeInterval(0.01), by: later.by)) }
+                overruled.remove(.pump)
+                applied.insert(.pump)
+            }
+        }
+    }
+    // Stop · discard is for a pump still running. When the other phone had finished it with amounts
+    // by then, and this one hadn't heard, the pump stays, whichever change is later (30 Dec 2026,
+    // "Amounts that disappeared" in `20-live-pumping.md`). A pump deleted once it had finished
+    // stays deleted.
+    if result.event.kind == .pump, result.event.deletedAt != nil {
+        func discardedRunning(_ snapshot: EventSnapshot) -> Bool {
+            snapshot.event.deletedAt != nil && snapshot.event.endedAt == nil
+        }
+        func finishedWithAmounts(_ snapshot: EventSnapshot) -> Bool {
+            snapshot.event.deletedAt == nil && snapshot.event.endedAt != nil && snapshot.payload?.pump?.hasAmounts == true
+        }
+        if discardedRunning(local), finishedWithAmounts(server), applied.contains(.deletedAt) {
+            result.copy(.deletedAt, from: server)
+            if let stamp = server.payload?.stamp(.deletedAt) { result.payload?.setStamp(.deletedAt, stamp) }
+            applied.remove(.deletedAt)
+            overruled.insert(.deletedAt)
+        } else if discardedRunning(server), finishedWithAmounts(local), changedLocally.contains(.endedAt),
+                  let finish = local.payload?.stamp(.endedAt) {
+            result.copy(.deletedAt, from: local)
+            result.payload?.setStamp(.deletedAt, max(finish, server.payload?.stamp(.deletedAt) ?? finish))
+            applied.insert(.deletedAt)
         }
     }
     // A "got up" belongs to one ending (engineering review, D8 A). When the merged ending isn't
