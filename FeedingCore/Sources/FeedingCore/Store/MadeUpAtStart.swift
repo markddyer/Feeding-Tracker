@@ -36,14 +36,15 @@ extension HouseholdData {
         return .started(id: id, at: now, bottle: bottle)
     }
 
-    /// A bottle on this parent's running feed, with its made-up amount when one was asked (the
-    /// phone's Bottle during a breastfeed, MU1): as the watch's `addBottle`, only while the feed has
-    /// none. Returns the bottle's ID, or nil when nothing changed.
+    /// A bottle on the running feed, with its made-up amount when one was asked (the phone's Bottle
+    /// during a breastfeed, MU1): as the watch's `addBottle`, only while the feed has none. Either
+    /// parent's phone adds it, whoever started the feed (`OthersFeed.swift`). Returns the bottle's
+    /// ID, or nil when nothing changed.
     @discardableResult
     public mutating func addRunningBottle(_ feedID: String, bottleID: String = UUID().uuidString, milk: MilkKind,
                                           madeUp: Int?, by member: MemberID, now: Date) -> String? {
         guard let feed = events[feedID]?.snapshot, feed.event.isLiveFeed, feed.event.deletedAt == nil,
-              feed.event.endedAt == nil, feed.event.loggedBy == member,
+              feed.event.endedAt == nil,
               (feed.payload?.feed?.bottles ?? []).isEmpty else { return nil }
         let changed = edit(feedID, by: member, now: max(now, feed.event.startedAt)) { snapshot in
             var details = snapshot.payload?.feed ?? FeedDetails()

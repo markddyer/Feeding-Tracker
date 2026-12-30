@@ -256,21 +256,23 @@ struct WatchStateTests {
         #expect(data.feedInProgress(babyID: baby) == nil)
     }
 
-    @Test func switchSideOnlyOnThisParentsOwnRunningFeed() throws {
+    /// Either parent's watch changes the side of the feed running, whoever started it
+    /// (`OthersFeed.swift`, 23 Dec 2026).
+    @Test func switchSideOnEitherParentsRunningFeed() throws {
         var data = household()
         let theirs = data.startFeed(babyID: baby, side: .left, by: parentB, timeZoneID: "Europe/London", now: now)
         let changed5 = data.applyWatch(request(.switchSide(feedID: theirs, side: .right), at: now.addingTimeInterval(60)),
                                  babyID: baby, by: parentA, timeZoneID: "Europe/London")
-        #expect(!changed5)
-        let changed6 = data.applyWatch(request(.switchSide(feedID: theirs, side: .right), at: now.addingTimeInterval(60)),
+        #expect(changed5)
+        let changed6 = data.applyWatch(request(.switchSide(feedID: theirs, side: .left), at: now.addingTimeInterval(80)),
                                 babyID: baby, by: parentB, timeZoneID: "Europe/London")
         #expect(changed6)
         // The same side again changes nothing.
-        let changed7 = data.applyWatch(request(.switchSide(feedID: theirs, side: .right), at: now.addingTimeInterval(90)),
-                                 babyID: baby, by: parentB, timeZoneID: "Europe/London")
+        let changed7 = data.applyWatch(request(.switchSide(feedID: theirs, side: .left), at: now.addingTimeInterval(90)),
+                                 babyID: baby, by: parentA, timeZoneID: "Europe/London")
         #expect(!changed7)
         let sides = try #require(data.events[theirs]?.snapshot.payload?.feed?.breast.map(\.side))
-        #expect(sides == [.left, .right])
+        #expect(sides == [.left, .right, .left])
     }
 
     /// "Finish for Sam" from the watch, as on the phone.
@@ -338,15 +340,17 @@ struct WatchStateTests {
         #expect(bottle.milk == .expressed)
     }
 
-    @Test func discardRemovesOnlyThisParentsOwnFeed() {
+    /// Stop · discard removes the feed running from either parent's watch (`OthersFeed.swift`);
+    /// a finished feed only from its own parent's (`OthersFeedTests`).
+    @Test func discardRemovesARunningFeedFromEitherWatch() {
         var data = household()
         let theirs = data.startFeed(babyID: baby, side: nil, by: parentB, timeZoneID: "Europe/London", now: now)
         let changed15 = data.applyWatch(request(.discard(feedID: theirs), at: now), babyID: baby, by: parentA, timeZoneID: "Europe/London")
-        #expect(!changed15)
-        #expect(data.feedInProgress(babyID: baby)?.id == theirs)
-        let changed16 = data.applyWatch(request(.discard(feedID: theirs), at: now), babyID: baby, by: parentB, timeZoneID: "Europe/London")
-        #expect(changed16)
+        #expect(changed15)
         #expect(data.feedInProgress(babyID: baby) == nil)
+        // A second copy of the tap, from the other watch, changes nothing.
+        let changed16 = data.applyWatch(request(.discard(feedID: theirs), at: now), babyID: baby, by: parentB, timeZoneID: "Europe/London")
+        #expect(!changed16)
         // Hidden, never removed from iCloud.
         #expect(data.events[theirs]?.event.deletedAt != nil)
     }

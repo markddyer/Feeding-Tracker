@@ -149,7 +149,7 @@ enum VoiceRunner {
         // panel is set to open in the app now, and only cleared once every answer is in, so a
         // conversation Siri cuts short still leaves it (Codex review of doc 15, 6).
         await QuickFeedRunner.settleSoon()
-        if feed.event.loggedBy == me { UserDefaults.standard.set(feed.id, forKey: FeedControls.detailsKey) }
+        UserDefaults.standard.set(feed.id, forKey: FeedControls.detailsKey)
         var notes: [String] = []
         do {
             for question in model.store.data.voiceQuestions(for: feed, bottleOnly: QuickFeedRunner.isBottleOnly) {
@@ -247,8 +247,6 @@ enum VoiceRunner {
         }
         let feeds = model.store.data.voiceFeeds(babyID: baby.name, by: me, now: Date())
         switch VoiceLog.bottleTarget(running: feeds.running, last: feeds.last, milk: milk, now: Date()) {
-        case .runningNotMine:
-            return SiriText.runningNotMine
         case .runningHasBottle:
             return SiriText.runningHasBottle
         case .alreadyHas(let id):

@@ -48,8 +48,9 @@ enum QuickFeedRunner {
     static func finish(now: Date = Date()) async -> String {
         guard let me = AppModel.shared.me else { return GlanceText.notSetUp }
         guard let result = await finishOnly(now: now) else { return GlanceText.notSetUp }
-        if case .finished(let feed) = result, feed.event.loggedBy == me {
-            // The details panel opens on Home next time, as after Finish in the app.
+        if case .finished(let feed) = result {
+            // The details panel opens on Home next time, as after Finish in the app, whoever's feed
+            // it was (`OthersFeed.swift`).
             UserDefaults.standard.set(feed.id, forKey: FeedControls.detailsKey)
         }
         await settle()

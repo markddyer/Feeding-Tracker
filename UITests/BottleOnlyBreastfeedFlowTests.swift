@@ -49,6 +49,7 @@ final class BottleOnlyBreastfeedFlowTests: XCTestCase {
         let right = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right'")).firstMatch
         XCTAssertTrue(left.waitForExistence(timeout: 3), "a breastfeed shows Left and Right")
         XCTAssertTrue(right.exists)
-        XCTAssertTrue(app.buttons["Finish"].exists)
+        // The feed is the other parent's, so Finish says whose (`27-the-other-parents-feed.md`).
+        XCTAssertTrue(app.buttons["Finish for Sam"].exists)
     }
 }

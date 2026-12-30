@@ -14,9 +14,10 @@ import Foundation
 public struct WatchFeed: Codable, Hashable, Sendable {
     public var id: String
     public var startedAt: Date
-    /// Started by this watch's parent. Only they choose the sides while it runs.
+    /// This watch's parent's feed (`Event.feeder`: started for them, or by them). Either watch
+    /// changes it while it runs (`OthersFeed.swift`).
     public var mine: Bool
-    /// The parent who started it: "Sam". Not used when `mine`.
+    /// The parent whose feed it is: "Sam". Not used when `mine`.
     public var byName: String
     /// Their colour's name ("teal"), for the label.
     public var byColour: String
@@ -53,7 +54,7 @@ public struct WatchLastFeed: Codable, Hashable, Sendable {
     public var end: Date
     /// Its sides and bottles, with their amounts.
     public var details: FeedDetails
-    /// Logged by this watch's parent.
+    /// This watch's parent's feed (`Event.feeder`).
     public var mine: Bool
     /// A breastfeed: "Add to this feed" then asks for sides even on a bottle-only watch, as the
     /// phone's panel (outside review of step 2).
@@ -61,9 +62,15 @@ public struct WatchLastFeed: Codable, Hashable, Sendable {
     /// This parent's feed, finished for them by the other parent, with nothing added yet: the
     /// watch offers "Add to this feed" once, as the phone does (`feedFinishedForMe`).
     public var finishedForMe: Bool?
+    /// The other parent answered its details since it finished (`detailsAnswered(byOtherThan:)`):
+    /// "Add to this feed" closes here too.
+    public var answeredElsewhere: Bool?
+    /// Whose feed it is when not `mine`, with their colour, so an Undo of Finish shows it as theirs.
+    public var byName: String?
+    public var byColour: String?
 
     public init(id: String, start: Date, end: Date, details: FeedDetails, mine: Bool, breastfeed: Bool? = nil,
-                finishedForMe: Bool? = nil) {
+                finishedForMe: Bool? = nil, answeredElsewhere: Bool? = nil, byName: String? = nil, byColour: String? = nil) {
         self.id = id
         self.start = start
         self.end = end
@@ -71,6 +78,9 @@ public struct WatchLastFeed: Codable, Hashable, Sendable {
         self.mine = mine
         self.breastfeed = breastfeed
         self.finishedForMe = finishedForMe
+        self.answeredElsewhere = answeredElsewhere
+        self.byName = byName
+        self.byColour = byColour
     }
 }
 
@@ -583,7 +593,8 @@ extension HouseholdData {
         if let running = feedInProgress(babyID: babyID) {
             state.previousFeedStart = feeds.filter { $0.id != running.id }.latestFeedStart(babyID: babyID, now: now)
             let details = running.payload?.feed ?? FeedDetails()
-            let by = running.event.loggedBy
+            // Whose feed it is: the parent it was started for, else who started it (`feeder`).
+            let by = running.event.feeder
             state.running = WatchFeed(id: running.id, startedAt: running.event.startedAt, mine: by == me,
                                       byName: names[by] ?? "Other parent", byColour: colours[by] ?? "teal",
                                       side: details.breast.last.flatMap { $0.durationSeconds == nil ? $0.side : nil },
@@ -634,15 +645,18 @@ extension HouseholdData {
             index == 0 || now.timeIntervalSince(feed.event.startedAt) <= watchEarliestFeed + 3600
         }.prefix(12).map { index, feed in
             let details = feed.payload?.feed ?? FeedDetails()
-            // As the phone's Home: the latest feed, this parent's, finished by the other parent in
-            // the last two hours, with no side and no amount yet.
-            let forMe = index == 0 && state.running == nil && feed.event.loggedBy == me
+            // As the phone's Home: the latest feed, this parent's (`feeder`), finished by the other
+            // parent in the last two hours, with no side and no amount yet.
+            let forMe = index == 0 && state.running == nil && feed.event.feeder == me
                 && now.timeIntervalSince(feed.event.endedAt ?? now) < 2 * 3600
                 && feed.payload?.stamp(.endedAt).map { $0.by != me } == true
                 && details.breast.isEmpty && details.bottles.allSatisfy { $0.ml == nil }
+            let by = feed.event.feeder
             return WatchLastFeed(id: feed.event.id, start: feed.event.startedAt, end: feed.event.endedAt ?? now, details: details,
-                                 mine: feed.event.loggedBy == me, breastfeed: isBreastfeed(feed) ? true : nil,
-                                 finishedForMe: forMe ? true : nil)
+                                 mine: by == me, breastfeed: isBreastfeed(feed) ? true : nil,
+                                 finishedForMe: forMe ? true : nil,
+                                 answeredElsewhere: feed.detailsAnswered(byOtherThan: me) ? true : nil,
+                                 byName: by == me ? nil : names[by], byColour: by == me ? nil : colours[by])
         }
         state.lastFeed = recent.first
         state.recentFeeds = recent.isEmpty ? nil : Array(recent)
@@ -688,7 +702,8 @@ extension HouseholdData {
             alsoChanged = endSleepForFeed(babyID: babyID, start: at, feedID: feedID, by: me, now: at)
         case .switchSide(let feedID, let side):
             id = feedID
-            guard let feed = runningFeed(feedID), feed.event.loggedBy == me else { return .refused }
+            // Either parent's watch, whoever started the feed (`OthersFeed.swift`).
+            guard let feed = runningFeed(feedID) else { return .refused }
             let current = feed.payload?.feed?.breast.last.flatMap { $0.durationSeconds == nil ? $0.side : nil }
             guard current != side else { return .unchanged }
             guard switchSide(feedID, to: side, by: me, now: max(at, feed.event.startedAt)) else { return .refused }
@@ -714,8 +729,15 @@ extension HouseholdData {
             guard changed else { return .refused }
         case .discard(let feedID):
             id = feedID
-            guard let feed = events[feedID]?.snapshot, feed.event.loggedBy == me else { return .refused }
+            // A running feed, whoever started it (`OthersFeed.swift`). A finished one stays, so a
+            // tap that arrives late never removes a feed finished on a phone meanwhile. The one
+            // exception: this parent finished it before this tap. The watch shows Stop then only
+            // after an Undo of that Finish, which can arrive after it (Codex, 30 Dec 2026).
+            guard let feed = events[feedID]?.snapshot else { return .refused }
             guard feed.event.deletedAt == nil else { return .unchanged }
+            if let end = feed.event.endedAt {
+                guard feed.payload?.stamp(.endedAt)?.by == me, end <= at else { return .refused }
+            }
             guard delete(feedID, by: me, now: max(at, feed.event.startedAt)) else { return .refused }
             alsoChanged = reopenSleepEnded(byFeed: feed.event, by: me, now: max(at, feed.event.startedAt))
         case .fellAsleep(let sleepID):
@@ -768,7 +790,12 @@ extension WatchState {
             if let sleep = state.sleep, sleep.asleep, sleep.start < request.at { state.sleep?.end = request.at }
             state.previousFeedStart = state.lastFeedStart
             let startSide = bottle == nil ? side : nil
-            state.running = WatchFeed(id: feedID, startedAt: request.at, mine: true, byName: "", byColour: myColour,
+            // "Breastfeed (Sam)" on a bottle-only watch is Sam's at once, as the phone will say.
+            let other = doneBy.flatMap { doneBy in
+                doneBy == state.me || !state.understands(WatchCapability.othersFeed) ? nil : state.members?.first { $0.id == doneBy }
+            }
+            state.running = WatchFeed(id: feedID, startedAt: request.at, mine: other == nil, byName: other?.name ?? "",
+                                      byColour: other?.colour ?? myColour,
                                       side: startSide,
                                       bottles: bottle.map { [Bottle(id: bottleID, milk: $0, madeUpML: BottleAmounts.madeUp(madeUp))] } ?? [],
                                       breastfeed: bottle == nil && doneBy != nil ? true : nil)
@@ -779,7 +806,7 @@ extension WatchState {
             state.lastFeedStart = max(request.at, state.lastFeedStart ?? request.at)
             if let bottle { state.lastMilk = bottle }
         case .switchSide(let feedID, let side):
-            guard state.running?.id == feedID, state.running?.mine == true else { break }
+            guard state.running?.id == feedID else { break }
             state.running?.side = side
             let sides = state.running?.sides ?? []
             if !sides.contains(side) { state.running?.sides = sides + [side] }
@@ -791,7 +818,9 @@ extension WatchState {
             state.showFinished(WatchLastFeed(id: feedID, start: running.startedAt, end: max(request.at, running.startedAt),
                                              details: FeedDetails(breast: (running.sides ?? running.side.map { [$0] } ?? [])
                                                  .map { BreastSegment(side: $0) }, bottles: running.bottles),
-                                             mine: running.mine, breastfeed: running.breastfeed))
+                                             mine: running.mine, breastfeed: running.breastfeed,
+                                             byName: running.mine ? nil : running.byName,
+                                             byColour: running.mine ? nil : running.byColour))
             state.running = nil
             state.previousFeedStart = state.lastFeedStart
         case .setAmount:

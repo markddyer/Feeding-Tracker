@@ -33,6 +33,17 @@ struct HomeFactsTests {
         #expect(facts(finishedForA(), me: parentB).feedFinishedForMe == nil)
     }
 
+    /// A feed Parent B started for Parent A ("For A") is A's: A's phone is offered the details, not
+    /// B's (`27-the-other-parents-feed.md`).
+    @Test func aFeedStartedForMeIsMine() {
+        var data = HouseholdData()
+        let id = data.startFeed(babyID: "baby-1", side: nil, bottle: .formula, madeUp: 120, doneBy: parentA, by: parentB,
+                                timeZoneID: "Europe/London", now: start)
+        _ = data.finishFeed(id, by: parentB, now: start.addingTimeInterval(1200))
+        #expect(facts(data, me: parentA).feedFinishedForMe?.feed.id == id)
+        #expect(facts(data, me: parentB).feedFinishedForMe == nil)
+    }
+
     @Test func noOfferOnceTheFeedHasDetails() {
         let data = finishedForA { data, id in
             _ = data.switchSide(id, to: .left, by: self.parentA, now: self.start.addingTimeInterval(60))

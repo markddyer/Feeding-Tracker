@@ -355,8 +355,10 @@ struct WatchPumpingTile: View {
     }
 }
 
-/// This parent's feed running: its time with Finish beside it, Left and Right (not on a
-/// bottle-only watch, unless it is a breastfeed), and Stop · discard under them.
+/// A feed running: its time with Finish beside it, Left and Right (not on a bottle-only watch,
+/// unless it is a breastfeed), and Stop · discard under them. The same whoever started it (Parent
+/// A, 23 Dec 2026, `27-the-other-parents-feed.md`): the other parent's says "Sam's feed", with a dot
+/// in their colour, and a double tap never finishes it.
 struct WatchRunningPage: View {
     let state: WatchState
     let feed: WatchFeed
@@ -369,9 +371,10 @@ struct WatchRunningPage: View {
     let send: (WatchCommand) -> Void
     @State private var discarding = false
     @Environment(\.watchLook) private var look
+    @Environment(\.watchDoubleTapAllowed) private var doubleTapAllowed
 
     var body: some View {
-        WatchPageFrame(label: "Your feed") { metrics in
+        WatchPageFrame(label: feed.mine ? "Your feed" : "\(feed.byName)'s feed") { metrics in
             let palette = WatchPalette.of(look)
             WatchHero {
                 VStack(alignment: .leading, spacing: 0) {
@@ -380,17 +383,24 @@ struct WatchRunningPage: View {
                         .foregroundStyle(palette.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
-                    Text(startedNote(palette))
-                        .watchText(.note)
-                        .foregroundStyle(palette.textMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    HStack(spacing: 4) {
+                        if !feed.mine {
+                            Circle().fill(WatchPalette.parent(feed.byColour, look: look)).frame(width: 8, height: 8)
+                                .accessibilityHidden(true)
+                        }
+                        Text(startedNote(palette))
+                            .watchText(.note)
+                            .foregroundStyle(palette.textMuted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 }
             } button: {
                 WatchRoundButton(title: "Finish", metrics: metrics, systemImage: "stopwatch") {
                     send(.finish(feedID: feed.id))
                 }
-                .accessibilityLabel("Finish feed")
+                .environment(\.watchDoubleTapAllowed, feed.mine && doubleTapAllowed)
+                .accessibilityLabel(feed.mine ? "Finish feed" : "Finish feed for \(feed.byName)")
             }
             if waiting { WaitingLine() }
             Spacer(minLength: 3)
@@ -428,7 +438,8 @@ struct WatchRunningPage: View {
                 }
             }
         }
-        .confirmationDialog("Remove this feed?", isPresented: $discarding, titleVisibility: .visible) {
+        .confirmationDialog(feed.mine ? "Remove this feed?" : "Remove \(feed.byName)'s feed?", isPresented: $discarding,
+                            titleVisibility: .visible) {
             Button("Remove feed", role: .destructive) { send(.discard(feedID: feed.id)) }
         } message: {
             Text("It will not be logged. To end a real feed, tap Finish.")
@@ -447,8 +458,9 @@ struct WatchRunningPage: View {
     }
 }
 
-/// The other parent's feed: its time, what it has so far in an outlined box, and a soft "Finish for
-/// Sam" (normal-sized, so it isn't pressed by mistake; no double tap).
+/// The other parent's feed on a phone that doesn't take this watch's changes to it yet
+/// (`WatchCapability.othersFeed`): its time, what it has so far in an outlined box, and a soft
+/// "Finish for Sam" (normal-sized, so it isn't pressed by mistake; no double tap).
 struct WatchOthersFeedPage: View {
     let state: WatchState
     let feed: WatchFeed

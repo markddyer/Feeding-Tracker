@@ -40,7 +40,7 @@ public enum VoiceSides: String, CaseIterable, Hashable, Sendable {
 public struct VoiceFeedFacts: Hashable, Sendable {
     public var id: String
     public var endedAt: Date?
-    /// This parent started it.
+    /// This parent's feed (`Event.feeder`).
     public var mine: Bool
     public var details: FeedDetails
 
@@ -58,8 +58,6 @@ public enum VoiceBottleTarget: Hashable, Sendable {
     case feed(id: String)
     /// The feed running now already has its bottle: its amount comes at Finish.
     case runningHasBottle(feedID: String)
-    /// The other parent's feed is running: only the parent who started it adds its bottle.
-    case runningNotMine
     /// The last feed already has a bottle of this milk.
     case alreadyHas(feedID: String)
     /// No feed running, and none finished in the last 2 hours.
@@ -85,13 +83,12 @@ public enum VoiceLog {
         return [bottleOnly ? .milkAndAmount : .sides]
     }
 
-    /// The feed a spoken bottle goes to, as the app's rules: while a feed runs, only the parent
-    /// who started it adds its one bottle (the phone's Bottle); otherwise the last feed, if it
+    /// The feed a spoken bottle goes to, as the app's rules: while a feed runs, its one bottle,
+    /// whoever started it (the phone's Bottle, `OthersFeed.swift`); otherwise the last feed, if it
     /// finished within 2 hours and has no bottle of this milk yet ("Add to this feed").
     public static func bottleTarget(running: VoiceFeedFacts?, last: VoiceFeedFacts?, milk: MilkKind,
                                     now: Date) -> VoiceBottleTarget {
         if let running {
-            guard running.mine else { return .runningNotMine }
             guard running.details.bottles.isEmpty else { return .runningHasBottle(feedID: running.id) }
             return .feed(id: running.id)
         }
@@ -106,7 +103,7 @@ extension HouseholdData {
     /// The feed running now and the latest finished feed, for "Add a bottle".
     public func voiceFeeds(babyID: String, by me: MemberID, now: Date) -> (running: VoiceFeedFacts?, last: VoiceFeedFacts?) {
         func facts(_ snapshot: EventSnapshot) -> VoiceFeedFacts {
-            VoiceFeedFacts(id: snapshot.id, endedAt: snapshot.event.endedAt, mine: snapshot.event.loggedBy == me,
+            VoiceFeedFacts(id: snapshot.id, endedAt: snapshot.event.endedAt, mine: snapshot.event.feeder == me,
                            details: snapshot.payload?.feed ?? FeedDetails())
         }
         let running = feedInProgress(babyID: babyID).map(facts)

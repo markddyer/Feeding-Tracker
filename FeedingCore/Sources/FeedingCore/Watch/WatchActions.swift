@@ -216,10 +216,14 @@ public enum WatchCapability {
     /// A breastfeed's side in its start (`22-milk-type-at-start.md`): the `side` of `start`. A
     /// watch whose phone doesn't list it sends the start and then `switchSide`.
     public static let sideAtStart = "sideAtStart"
+    /// The other parent's running feed takes this watch's side, bottle, Stop · discard and
+    /// Finish's details (`OthersFeed.swift`). A watch whose phone doesn't list it keeps "Finish
+    /// for Sam" alone on that feed, as an older phone turns the rest down.
+    public static let othersFeed = "othersFeed"
 
     /// Everything this version understands.
     public static let all = [bath, medicine, pump, pooDetails, earlier, doneBy, undo, results, feedExtras, tonight, ends,
-                             bottleAmounts, runningPump, madeUpAtStart, sideAtStart]
+                             bottleAmounts, runningPump, madeUpAtStart, sideAtStart, othersFeed]
 }
 
 extension WatchActionRequest {
@@ -321,10 +325,10 @@ extension HouseholdData {
             guard let feed = events[id]?.snapshot, feed.event.isLiveFeed else { return .refused }
             let details = feed.payload?.feed ?? FeedDetails()
             guard !details.bottles.contains(where: { $0.id == bottleID }) else { return .unchanged }
-            // As the phone: while the feed runs, only the parent who started it adds its one
-            // bottle; afterwards, a kind not logged yet (`DetailChoices`).
+            // As the phone: while the feed runs, its one bottle, whoever started it
+            // (`OthersFeed.swift`); afterwards, a kind not logged yet (`DetailChoices`).
             if feed.event.endedAt == nil {
-                guard feed.event.loggedBy == me, details.bottles.isEmpty else { return .refused }
+                guard details.bottles.isEmpty else { return .refused }
             } else {
                 guard !details.bottles.contains(where: { $0.milk == milk }) else { return .refused }
             }
@@ -664,7 +668,9 @@ extension WatchState {
             state = state.applying(WatchRequest(command: .finish(feedID: id), at: request.at))
         case .undoFinish(let id, _):
             guard state.running == nil, let feed = state.finishedFeed(id) else { break }
-            state.running = WatchFeed(id: id, startedAt: feed.start, mine: true, byName: "", byColour: state.myColour,
+            state.running = WatchFeed(id: id, startedAt: feed.start, mine: feed.mine,
+                                      byName: feed.mine ? "" : feed.byName ?? "Other parent",
+                                      byColour: feed.mine ? state.myColour : feed.byColour ?? "teal",
                                       side: feed.details.breast.last.flatMap { $0.startedAt != nil ? $0.side : nil },
                                       bottles: feed.details.bottles, breastfeed: feed.breastfeed,
                                       sides: feed.details.breast.map(\.side))

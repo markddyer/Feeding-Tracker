@@ -59,7 +59,7 @@ struct FeedControls: View {
     }
     @State private var choosingBottle = false
     /// The made-up amount asked before a bottle starts (`21-made-up-at-start.md`, MU1 B): a new
-    /// feed's, or a bottle's added to this parent's running feed.
+    /// feed's, or a bottle's added to the running feed.
     @State private var preparing: StartAmount?
     /// The running feed that Stop asks about removing.
     @State private var stopping: String?
@@ -92,19 +92,16 @@ struct FeedControls: View {
     var body: some View {
         VStack(spacing: 10) {
             if let feed = facts.feedInProgress {
-                if feed.event.loggedBy == me {
-                    duringFeed(feed)
-                } else {
-                    othersFeed(feed)
-                }
+                duringFeed(feed)
             } else if let preparing, preparing.feedID == nil,
                       StartAmountQuestion.isOpen(openedAt: preparing.openedAt, now: facts.now) {
-                MadeUpStartPanel(milk: preparing.milk, start: startAmount(preparing.milk), confirmTitle: "Start") {
+                MadeUpStartPanel(milk: preparing.milk, start: startAmount(preparing.milk), confirmTitle: "Start",
+                                 note: preparing.doneBy.map { "\(facts.name($0).capitalizedFirst)'s feed" }) {
                     self.preparing = nil
                 } confirm: { ml in
                     // Left open past its 10 minutes (the screen redraws each minute): nothing starts.
                     if StartAmountQuestion.isOpen(openedAt: preparing.openedAt, now: Date()) {
-                        startFeed(bottle: preparing.milk, madeUp: ml)
+                        startFeed(bottle: preparing.milk, madeUp: ml, doneBy: preparing.doneBy)
                     }
                     self.preparing = nil
                 }
@@ -115,7 +112,12 @@ struct FeedControls: View {
                 let who = facts.name(offer.by).capitalizedFirst
                 FeedDetailsPanel(feed: offer.feed, me: me, bottleOnly: panelBottleOnly(offer.feed),
                                  note: bottleOnly ? "\(who) finished your feed. Add the bottle amount?"
-                                                  : "\(who) finished your feed. Add the sides and bottles?") {
+                                                  : "\(who) finished your feed. Add the sides and bottles?",
+                                 // The offer ends with the first detail; the panel stays for the rest.
+                                 edited: {
+                                     detailsFor = offer.feed.id
+                                     detailsOfferAnswered = offer.feed.id
+                                 }) {
                     detailsOfferAnswered = offer.feed.id
                 }
             } else {
@@ -129,6 +131,7 @@ struct FeedControls: View {
         // A feed started or finished elsewhere meanwhile: the question goes.
         .onChange(of: facts.feedInProgress?.id) { _, running in
             if preparing?.feedID != running { preparing = nil }
+            if stopping != running { stopping = nil }
         }
         #if FEEDING_DEV
         // `-homeStartAmount formula` (or `expressed`): the wheel before a bottle starts.
@@ -138,10 +141,10 @@ struct FeedControls: View {
             }
         }
         #endif
-        .confirmationDialog("Remove this feed?",
+        .confirmationDialog(stoppingTitle,
                             isPresented: Binding { stopping != nil } set: { if !$0 { stopping = nil } },
                             titleVisibility: .visible, presenting: stopping) { id in
-            Button("Remove feed", role: .destructive) { undoAdd(id) }
+            Button("Remove feed", role: .destructive) { stopFeed(id) }
         } message: { _ in
             Text("It will not be logged. To end a real feed, tap Finish.")
         }
@@ -151,6 +154,12 @@ struct FeedControls: View {
         .sheet(item: $finishingPump) { finish in
             PumpFinishSheet(pumpID: finish.id, me: me, babyID: babyID, onUndo: onUndo)
         }
+    }
+
+    /// Stop's question names the other parent when the feed is theirs.
+    private var stoppingTitle: String {
+        guard let id = stopping, let feed = store.data.events[id]?.event, feed.feeder != me else { return "Remove this feed?" }
+        return "Remove \(facts.name(feed.feeder))'s feed?"
     }
 
     // MARK: No feed running
@@ -202,6 +211,7 @@ struct FeedControls: View {
                 Text("Now")
             }
             Section {
+                othersStartMenu
                 Menu("Just finished") {
                     ForEach([10, 20, 30, 45], id: \.self) { minutes in
                         Button("Started about \(minutes) min ago") { logJustFinished(minutesAgo: minutes) }
@@ -217,6 +227,34 @@ struct FeedControls: View {
         .accessibilityLabel("Start feed")
         .accessibilityHint(bottleOnly ? "Asks the milk now, or just finished or earlier."
                                       : "Asks the side or the milk now, or just finished or earlier.")
+    }
+
+    /// "For Sam": the same answers, for a feed the other parent is giving. Saved as theirs at once
+    /// (`doneBy`), so it shows and counts as theirs on both phones (`27-the-other-parents-feed.md`,
+    /// OF1 B). The sides show on a bottle-only phone too, as that setting is about this parent;
+    /// they go once "Who breastfeeds?" says it isn't them. Nothing until this phone has their name.
+    @ViewBuilder
+    private var othersStartMenu: some View {
+        if let other = facts.otherMember, let name = facts.otherName {
+            Menu("For \(name)") {
+                if store.data.breastfeeder.map({ $0.member == other }) ?? true {
+                    ForEach(BreastSide.allCases, id: \.self) { side in
+                        Button {
+                            startFeed(bottle: nil, side: side, doneBy: other)
+                        } label: {
+                            Text(HomeText.breastStart(side))
+                            if facts.nextSide == side { Text("Next") }
+                        }
+                    }
+                }
+                Button("Expressed milk") {
+                    preparing = StartAmount(milk: .expressed, feedID: nil, openedAt: Date(), doneBy: other)
+                }
+                Button("Formula") {
+                    preparing = StartAmount(milk: .formula, feedID: nil, openedAt: Date(), doneBy: other)
+                }
+            }
+        }
     }
 
     private func startFeed(bottle: MilkKind?, side: BreastSide? = nil, madeUp: Int? = nil, doneBy: MemberID? = nil) {
@@ -246,7 +284,12 @@ struct FeedControls: View {
 
     // MARK: A feed running
 
+    /// The same buttons whoever started the feed (Parent A, 23 Dec 2026,
+    /// `27-the-other-parents-feed.md`, OF1 B): only Finish's name and Stop's question say whose it
+    /// is. The hero says so too. Finish asks the details on the phone it was tapped on; the other
+    /// parent's phone offers them only while there are none (`feedFinishedForMe`).
     private func duringFeed(_ feed: EventSnapshot) -> some View {
+        let whose = feed.event.feeder == me ? nil : facts.name(feed.event.feeder)
         let current = feed.payload?.feed?.breast.last.flatMap { $0.durationSeconds == nil ? $0 : nil }
         let suggested = facts.nextSide
         let bottles = feed.payload?.feed?.bottles ?? []
@@ -282,9 +325,9 @@ struct FeedControls: View {
                             SideButton(mark: .bottle, title: "Bottle", selected: false) { choosingBottle = true }
                         }
                     }
-                    // A pump can start during this parent's own feed, as during the other's (Parent
-                    // A, 15 Dec 2026): pumping one side while feeding on the other, or while a
-                    // bottle is given. Its card then sits at the top of Home.
+                    // A pump can start during a feed (Parent A, 15 Dec 2026): pumping one side while
+                    // feeding on the other, or while a bottle is given, by either parent. Its card
+                    // then sits at the top of Home.
                     if !typeSize.isAccessibilitySize {
                         PumpingMenu(me: me, babyID: babyID, sideButton: true,
                                     finishPump: { finishingPump = PumpFinish(id: $0) }, openEarlier: { editor = .newPump })
@@ -302,30 +345,13 @@ struct FeedControls: View {
                 BigButton(title: "Stop · discard", prominent: false) { stopping = feed.id }
                     .frame(maxWidth: 150)
                     .accessibilityLabel("Stop and discard this feed")
-                BigButton(title: "Finish", prominent: true) {
-                    change(feed, message: "Feed finished") { $0.finishFeed(feed.id, by: me, now: Date()) }
+                BigButton(title: whose.map { "Finish for \($0)" } ?? "Finish", prominent: true) {
+                    change(feed, message: whose.map { "Feed finished for \($0)" } ?? "Feed finished") {
+                        $0.finishFeed(feed.id, by: me, now: Date())
+                    }
                     detailsFor = feed.id
                 }
             }
-        }
-    }
-
-    /// A feed the other parent started. Only they add sides and bottles while it runs, as they
-    /// know what the feed is. If they're busy, this phone can finish it for them, and their phone
-    /// then offers to add the details. The hero says who started it.
-    private func othersFeed(_ feed: EventSnapshot) -> some View {
-        let name = facts.name(feed.event.loggedBy)
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8))
-                                                  : AnyLayout(TileRow(shares: [2, 1], spacing: 8))
-        return layout {
-            BigButton(title: "Finish for \(name)", prominent: false, fillsHeight: !typeSize.isAccessibilitySize) {
-                change(feed, message: "Feed finished for \(name)") { $0.finishFeed(feed.id, by: me, now: Date()) }
-            }
-            .accessibilityHint("\(name.capitalizedFirst) adds the sides and bottles. Their phone offers to add them after.")
-            // A parent can start pumping while the other gives a feed (`20-live-pumping.md`, PU3).
-            PumpingMenu(me: me, babyID: babyID, stacked: !typeSize.isAccessibilitySize,
-                        fillsHeight: !typeSize.isAccessibilitySize, finishPump: { finishingPump = PumpFinish(id: $0) },
-                        openEarlier: { editor = .newPump })
         }
     }
 
@@ -358,6 +384,14 @@ struct FeedControls: View {
 
     /// Undo for a new feed: gone completely if it hasn't been sent yet, otherwise hidden. A sleep
     /// that Start feed ended runs again (`discardFeed`).
+    /// Stop · discard, after its question: nothing when the feed was finished meanwhile.
+    private func stopFeed(_ id: String) {
+        let me = me
+        store.change { data in
+            data.discardRunningFeed(id, by: me, now: Date())
+        }
+    }
+
     private func undoAdd(_ id: String) {
         let me = me
         store.change { data in
@@ -368,12 +402,14 @@ struct FeedControls: View {
 }
 
 /// A bottle waiting for its made-up amount before it starts: a new feed's (`feedID` nil) or a
-/// bottle's added to this parent's running feed. A new feed's question goes after 10 minutes
+/// bottle's added to the running feed. A new feed's question goes after 10 minutes
 /// (`StartAmountQuestion`).
 struct StartAmount: Equatable {
     let milk: MilkKind
     let feedID: String?
     let openedAt: Date
+    /// The other parent, for a feed started "For Sam".
+    var doneBy: MemberID?
 }
 
 /// "How much formula made up?" before a bottle starts (`21-made-up-at-start.md`, MU1 B): the wheel
@@ -383,14 +419,18 @@ struct StartAmount: Equatable {
 struct MadeUpStartPanel: View {
     let milk: MilkKind
     let confirmTitle: String
+    /// "Sam's feed", when it is being started for the other parent.
+    let note: String?
     let cancel: () -> Void
     let confirm: (Int) -> Void
     @State private var ml: Int
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(milk: MilkKind, start: Int, confirmTitle: String, cancel: @escaping () -> Void, confirm: @escaping (Int) -> Void) {
+    init(milk: MilkKind, start: Int, confirmTitle: String, note: String? = nil, cancel: @escaping () -> Void,
+         confirm: @escaping (Int) -> Void) {
         self.milk = milk
         self.confirmTitle = confirmTitle
+        self.note = note
         self.cancel = cancel
         self.confirm = confirm
         _ml = State(initialValue: start)
@@ -400,6 +440,7 @@ struct MadeUpStartPanel: View {
         let title = "How much \(HomeText.milkName(milk).lowercased()) made up?"
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
+                if let note { Text(note).feedText(.subheadline).foregroundStyle(Theme.text) }
                 Text(title).feedText(.label).foregroundStyle(Theme.textMuted)
                 AmountWheel(ml: $ml, label: title)
                     .frame(maxWidth: .infinity)
@@ -429,6 +470,8 @@ struct FeedDetailsPanel: View {
     /// True on a bottle-only parent's phone: no side buttons.
     var bottleOnly = false
     var note: String?
+    /// Called with each detail added here.
+    var edited: () -> Void = {}
     let done: () -> Void
 
     private var store: HouseholdStore { AppModel.shared.store }
@@ -459,7 +502,7 @@ struct FeedDetailsPanel: View {
                         HStack(spacing: 8) {
                             ForEach(choices.milks, id: \.self) { milk in
                                 ChoiceChip(mark: .bottle, title: HomeText.milkName(milk),
-                                           spoken: "Add a \(HomeText.milkName(milk).lowercased()) bottle") {
+                                           spoken: milk == .formula ? "Add a formula bottle" : "Add an expressed milk bottle") {
                                     edit { $0.bottles.append(Bottle(milk: milk)) }
                                 }
                             }
@@ -482,8 +525,12 @@ struct FeedDetailsPanel: View {
         }
         .padding(14)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.tile))
-        .onChange(of: choices.isComplete, initial: true) { _, complete in
+        // Or the other parent answered on their phone, before this panel opened or since.
+        .onChange(of: choices.isComplete || feed.detailsAnswered(byOtherThan: me), initial: true) { _, complete in
             if complete { done() }
+        }
+        .onChange(of: feed.detailsStamp) { _, stamp in
+            if let stamp, stamp.by != me, feed.detailsGiven { done() }
         }
     }
 
@@ -496,6 +543,7 @@ struct FeedDetailsPanel: View {
     }
 
     private func edit(_ change: @escaping (inout FeedDetails) -> Void) {
+        edited()
         let me = me
         store.change { data in
             data.edit(feed.id, by: me, now: Date()) { snapshot in

@@ -104,11 +104,13 @@ struct VoiceLogTests {
         #expect(target == .feed(id: feeds.running!.id))
     }
 
-    @Test func notOnTheOtherParentsRunningFeed() {
+    /// The other parent's running feed takes it too, as the phone's Bottle (`OthersFeed.swift`).
+    @Test func onTheOtherParentsRunningFeedToo() {
         var data = household()
         _ = data.quickStartFeed(babyID: baby, by: parentB, timeZoneID: "Europe/London", now: now)
         let feeds = data.voiceFeeds(babyID: baby, by: parentA, now: now)
-        #expect(VoiceLog.bottleTarget(running: feeds.running, last: feeds.last, milk: .formula, now: now) == .runningNotMine)
+        #expect(VoiceLog.bottleTarget(running: feeds.running, last: feeds.last, milk: .formula, now: now)
+                == .feed(id: feeds.running!.id))
     }
 
     @Test func notTwiceOnARunningFeed() {

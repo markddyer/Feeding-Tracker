@@ -161,7 +161,7 @@ final class WatchRelay: NSObject {
                 tooOld ? .refused
                     : data.applyWatchRequest(request, babyID: baby.name, by: me, timeZoneID: TimeZone.current.identifier)
             }
-            if outcome == .applied, case .finish(let id) = request.command, model.store.data.events[id]?.event.loggedBy == me {
+            if outcome == .applied, case .finish(let id) = request.command {
                 // The details panel opens on Home next time, as after Finish in the app. It closes
                 // by itself once nothing is left to add (the watch may have saved the amount already).
                 UserDefaults.standard.set(id, forKey: FeedControls.detailsKey)

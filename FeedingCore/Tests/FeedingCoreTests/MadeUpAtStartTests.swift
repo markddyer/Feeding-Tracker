@@ -124,8 +124,8 @@ struct MadeUpAtStartTests {
         #expect(bottle(both, feed)?.madeUpML == 120)
     }
 
-    /// A bottle during a breastfeed, with its amount asked first: only on this parent's running feed
-    /// while it has none, as the phone's Bottle button.
+    /// A bottle during a breastfeed, with its amount asked first: on the running feed while it has
+    /// none, from either parent's phone (`OthersFeed.swift`), as the phone's Bottle button.
     @Test func aBottleDuringAFeedTakesItsAmount() {
         var data = HouseholdData()
         let id = data.startFeed(babyID: baby, side: .left, by: parentA, timeZoneID: zone, now: start)
@@ -135,7 +135,12 @@ struct MadeUpAtStartTests {
         #expect(data.addRunningBottle(id, milk: .formula, madeUp: 60, by: parentA, now: start.addingTimeInterval(400)) == nil,
                 "one bottle while it runs")
         #expect(data.addRunningBottle(id, milk: .formula, madeUp: 60, by: parentB, now: start.addingTimeInterval(400)) == nil,
-                "only the parent who started it")
+                "one bottle while it runs, from either phone")
+        let theirs = data.startFeed(babyID: baby, side: .right, by: parentB, timeZoneID: zone, now: start.addingTimeInterval(1800))
+        #expect(data.addRunningBottle(theirs, milk: .formula, madeUp: 90, by: parentA, now: start.addingTimeInterval(1900)) != nil,
+                "the other parent's running feed takes it")
+        #expect(bottle(data, theirs)?.madeUpML == 90)
+        _ = data.finishFeed(theirs, by: parentA, now: start.addingTimeInterval(2400))
         let other = data.startFeed(babyID: baby, side: .left, by: parentB, timeZoneID: zone, now: start.addingTimeInterval(3600))
         _ = data.finishFeed(other, by: parentB, now: start.addingTimeInterval(4000))
         #expect(data.addRunningBottle(other, milk: .formula, madeUp: 60, by: parentB, now: start.addingTimeInterval(4100)) == nil,

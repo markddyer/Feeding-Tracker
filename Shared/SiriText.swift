@@ -70,7 +70,7 @@ enum SiriText {
     /// feed has once Siri's questions are answered.
     static func finished(_ feed: EventSnapshot, me: MemberID, names: [MemberID: String], timeZoneID: String,
                          now: Date) -> String {
-        let by = feed.event.loggedBy == me ? nil : names[feed.event.loggedBy] ?? "The other parent"
+        let by = feed.event.feeder == me ? nil : names[feed.event.feeder] ?? "The other parent"
         return finished(by: by, start: feed.event.startedAt, end: feed.event.endedAt ?? now,
                         details: feed.payload?.feed ?? FeedDetails(), timeZoneID: timeZoneID)
     }
@@ -131,8 +131,10 @@ enum SiriText {
         return "\(ml) ml of \(milkName(milk)) added to the \(time) feed."
     }
 
-    static let runningHasBottle = "This feed already has its bottle. Say \"Finish the feed in Little Log\" to give the amount."
+    /// On a watch whose iPhone doesn't take changes to the other parent's feed yet
+    /// (`WatchCapability.othersFeed`).
     static let runningNotMine = "The other parent's feed is running. Only the parent who started it adds its bottle."
+    static let runningHasBottle = "This feed already has its bottle. Say \"Finish the feed in Little Log\" to give the amount."
     static func alreadyHas(_ milk: MilkKind, feedStart: Date, timeZoneID: String) -> String {
         "The \(GlanceText.clock(feedStart, timeZoneID: timeZoneID)) feed already has \(milkName(milk)). Change it in the app."
     }

@@ -324,8 +324,8 @@ struct WatchActionsTests {
         return id
     }
 
-    /// During a feed, as the phone: one bottle, only on this parent's own feed.
-    @Test func aBottleDuringAFeedIsOneAndOnlyOnYourOwn() {
+    /// During a feed, as the phone: one bottle, on either parent's feed (`OthersFeed.swift`).
+    @Test func aBottleDuringAFeedIsOneOnEitherParentsFeed() {
         var data = household()
         let mine = feed(&data, finished: false)
         #expect(apply(&data, .addBottle(feedID: mine, bottleID: "b1", milk: .formula, ml: nil)) == .applied)
@@ -334,7 +334,10 @@ struct WatchActionsTests {
         #expect(data.events[mine]?.snapshot.payload?.feed?.bottles.map(\.id) == ["b1"])
         var other = household()
         let theirs = feed(&other, by: parentB, finished: false)
-        #expect(apply(&other, .addBottle(feedID: theirs, bottleID: "b1", milk: .formula, ml: nil)) == .refused)
+        #expect(apply(&other, .addBottle(feedID: theirs, bottleID: "b1", milk: .formula, ml: nil, madeUp: 90)) == .applied)
+        #expect(other.events[theirs]?.snapshot.payload?.feed?.bottles.first?.madeUpML == 90)
+        #expect(apply(&other, .addBottle(feedID: theirs, bottleID: "b2", milk: .expressed, ml: nil)) == .refused,
+                "still one while it runs")
     }
 
     /// After Finish, as "Add to this feed": a side or a kind of bottle not logged yet, with an amount.

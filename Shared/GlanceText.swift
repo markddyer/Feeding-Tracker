@@ -50,11 +50,11 @@ enum GlanceText {
             case nil: return "Feed started at \(time)."
             }
         case .alreadyRunning(let feed):
-            let who = feed.event.loggedBy == me ? "Your" : "\(names[feed.event.loggedBy] ?? "The other parent")'s"
+            let who = feed.event.feeder == me ? "Your" : "\(names[feed.event.feeder] ?? "The other parent")'s"
             return "\(who) feed is running, started at \(clock(feed.event.startedAt, timeZoneID: timeZoneID))."
         case .finished(let feed):
             let minutes = spokenElapsed((feed.event.endedAt ?? now).timeIntervalSince(feed.event.startedAt))
-            let whose = feed.event.loggedBy == me ? "Feed" : "\(names[feed.event.loggedBy] ?? "The other parent")'s feed"
+            let whose = feed.event.feeder == me ? "Feed" : "\(names[feed.event.feeder] ?? "The other parent")'s feed"
             return "\(whose) finished, after \(minutes)."
         case .nothingRunning:
             return "No feed is running."

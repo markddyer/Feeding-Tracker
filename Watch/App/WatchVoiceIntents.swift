@@ -420,12 +420,14 @@ enum WatchVoice {
         let running = state.running.map { VoiceFeedFacts(id: $0.id, endedAt: nil, mine: $0.mine, details: details(of: $0)) }
         let last = state.lastFeed.map { VoiceFeedFacts(id: $0.id, endedAt: $0.end, mine: $0.mine, details: $0.details) }
         switch VoiceLog.bottleTarget(running: running, last: last, milk: milk, now: now) {
-        case .runningNotMine: return SiriText.runningNotMine
         case .runningHasBottle: return SiriText.runningHasBottle
         case .alreadyHas: return SiriText.alreadyHas(milk, feedStart: state.lastFeed?.start ?? now, timeZoneID: state.timeZoneID)
         case .noFeed: return SiriText.noFeed
         case .feed(let id):
             let finished = state.running?.id != id
+            if !finished, state.running?.mine == false, !state.understands(WatchCapability.othersFeed) {
+                return SiriText.runningNotMine
+            }
             // A bottle during a feed: its made-up amount first (`21-made-up-at-start.md`); going
             // quiet still adds the bottle, with none. After a feed, the bottle goes first, so going
             // quiet at the amount keeps it (Codex review, 6).

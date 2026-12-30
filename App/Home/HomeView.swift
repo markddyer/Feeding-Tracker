@@ -355,13 +355,14 @@ struct HomeFacts {
     /// the first minute, so a change that goes straight out says nothing.
     var correctionWaits: Bool { data.correctionRings(babyID: babyID, me: me, now: now) }
 
-    /// This parent's latest feed, when the other parent finished it for them in the last two
-    /// hours and it has no sides or bottle amounts yet, so this phone can offer to add them. (A
+    /// This parent's latest feed (`Event.feeder`), when the other parent finished it for them in the
+    /// last two hours and it has no sides or bottle amounts yet, so this phone can offer to add
+    /// them. The phone it was finished on asks too; whichever answers first closes both. (A
     /// bottle-only parent's feed already has its bottle from the start, without the amount.)
     var feedFinishedForMe: (feed: EventSnapshot, by: MemberID)? {
         let feeds = visible.filter { $0.event.isLiveFeed && $0.event.babyID == babyID }
         guard let last = feeds.max(by: { $0.event.startedAt < $1.event.startedAt }),
-              last.event.loggedBy == me,
+              last.event.feeder == me,
               let endedAt = last.event.endedAt, now.timeIntervalSince(endedAt) < 2 * 3600,
               let by = last.payload?.stamp(.endedAt)?.by, by != me,
               let feed = last.payload?.feed, feed.breast.isEmpty, feed.bottles.allSatisfy({ $0.ml == nil })
@@ -499,7 +500,10 @@ struct HeroTile: View {
     private func content(_ running: RunningFeed?) -> some View {
         if let feed = facts.feedInProgress, let running {
             let kinds = running.bottleKinds.map { "\($0) · " } ?? ""
-            let by = feed.event.loggedBy == facts.me ? "" : " by \(facts.displayName(feed.event.loggedBy))"
+            // Whose feed it is, which "For Sam" at Start feed makes the other parent's.
+            let feeder = feed.event.feeder
+            let by = feeder == facts.me ? "" : feed.event.loggedBy == feeder ? " by \(facts.displayName(feeder))"
+                                                                             : " for \(facts.displayName(feeder))"
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -529,7 +533,7 @@ struct HeroTile: View {
                 HStack(spacing: 6) {
                     Text("Last feed").feedText(.subheadline).foregroundStyle(Theme.textMuted)
                     if let last = facts.lastFinishedFeed {
-                        Avatar(name: facts.displayName(last.event.loggedBy), colour: facts.colour(last.event.loggedBy), size: 20)
+                        Avatar(name: facts.displayName(last.event.feeder), colour: facts.colour(last.event.feeder), size: 20)
                     }
                 }
                 // "1h 40m ago, at 13:22" on one line, or the time over the rest when it won't fit.
@@ -588,7 +592,7 @@ struct HeroTile: View {
                 if let next { nextSide(next) }
             } spoken: {
                 [last.map { feed in
-                    "Last feed: \(HomeText.chips(feed).map(\.spoken).joined(separator: ", ")). Logged by \(facts.name(feed.event.loggedBy))."
+                    "Last feed: \(HomeText.chips(feed).map(\.spoken).joined(separator: ", ")). \(feed.event.doneBy == nil ? "Logged" : "Fed") by \(facts.name(feed.event.feeder))."
                  }, next.map { "Suggested next side: \($0 == .left ? "left" : "right")." }]
                     .compactMap { $0 }.joined(separator: " ")
             }

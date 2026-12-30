@@ -35,7 +35,10 @@ struct WatchAddToFeedScreen: View {
             let feed = state.finishedFeed(ask.feedID)
             // A breastfeed asks for sides even on a bottle-only watch, as the phone's panel.
             let choices = DetailChoices(feed?.details ?? FeedDetails(), bottleOnly: state.bottleOnly && feed?.breastfeed != true)
-            if let milk, state.understands(WatchCapability.bottleAmounts) {
+            if feed?.answeredElsewhere == true {
+                // The other parent answered on their phone or watch.
+                Color.clear.onAppear { self.ask = nil }
+            } else if let milk, state.understands(WatchCapability.bottleAmounts) {
                 // A new bottle, made up then "Any left?" (FP8): the bottle, then its two amounts.
                 WatchMadeUpFlow(milk: milk, start: state.startMadeUp(for: milk) ?? 60, noneTitle: "No amount") { madeUp, left in
                     let bottleID = UUID().uuidString

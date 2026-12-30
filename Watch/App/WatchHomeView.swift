@@ -546,7 +546,9 @@ struct WatchHomeView: View {
     /// Page one: the feed screen.
     @ViewBuilder
     private func feedPage(_ state: WatchState, now: Date) -> some View {
-        if let running = state.running, running.mine {
+        // The other parent's feed has the same page and Finish asks its details here too, once the
+        // phone takes them (`27-the-other-parents-feed.md`).
+        if let running = state.running, running.mine || state.understands(WatchCapability.othersFeed) {
             WatchRunningPage(state: state, feed: running, waiting: link.waitingForPhone,
                              addBottle: state.understands(WatchCapability.feedExtras) ? { bottleAsk = running.id } : nil,
                              pumping: state.understands(WatchCapability.pump) ? { pumping = true } : nil) { command in

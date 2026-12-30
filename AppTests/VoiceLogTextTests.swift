@@ -68,7 +68,7 @@ struct VoiceLogTextTests {
                      SiriText.whichSides, SiriText.weeOrPoo, SiriText.whatColour, SiriText.whatTexture, SiriText.whichMedicine,
                      SiriText.amountNotSaved, SiriText.bottleAdded(ml: 60, milk: .formula, feedStart: start, timeZoneID: tz),
                      SiriText.bottleAdded(ml: nil, milk: .expressed, feedStart: start, timeZoneID: tz),
-                     SiriText.runningHasBottle, SiriText.runningNotMine,
+                     SiriText.runningHasBottle,
                      SiriText.alreadyHas(.formula, feedStart: start, timeZoneID: tz), SiriText.noFeed,
                      SiriText.medicine("Vitamin D", at: start, timeZoneID: tz), SiriText.onItsWay, SiriText.phoneRefused, SiriText.watchNotSetUp,
                      SiriText.running(by: "Sam", since: start, timeZoneID: tz),
